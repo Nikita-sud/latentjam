@@ -30,7 +30,7 @@ private fun FloatArray.isUsableLayoutPosition(): Boolean =
  * The library's 2-D shape.
  *
  * Projects the layout fusion into a stable position per track. Region discovery independently
- * reweights its own copy; this projection preserves the existing layout weights.
+ * reweights its own copy. The player supplies projection-specific rows from libraryLayoutRows.
  *
  * Pure and deterministic: identical input yields byte-identical output. The Map is a place people
  * learn, and a page that rearranges itself between visits is indistinguishable from a broken one.
@@ -45,11 +45,19 @@ public object LibraryLayout {
      * Layout identity. Part of the cache key, so bumping it invalidates every stored map — which
      * is the point: a different algorithm is a different picture.
      */
-    public const val VERSION: String = "tsne-p20-pca50-v2"
+    public const val VERSION: String = "tsne-p20-pca50-t55-v3"
+
+    /** Hybrid layout uses 55% text and 45% audio before centering. Bump VERSION if this changes. */
+    internal const val METADATA_WEIGHT: Float = 0.55f
+
     /** The alternative remains opt-in until full-app speed, memory and quality gates pass. */
     public val experimentalBackend: Boolean get() = MapBuildFlags.EXPERIMENTAL
     public val cacheVersion: String
-        get() = if (experimentalBackend) BarnesHutMapEmbedding.VERSION else VERSION
+        get() = if (experimentalBackend) BarnesHutMapEmbedding.VERSION + "-t55-v3" else VERSION
+
+    /** Old geometry namespace retained for the independent, unchanged region identity rows. */
+    public val regionVersion: String
+        get() = if (experimentalBackend) BarnesHutMapEmbedding.VERSION else "tsne-p20-pca50-v2"
 
     /** Pre-reduction width. Measured: keeping this step is worth ~0.01 on both quality metrics. */
     public const val COMPONENTS: Int = 50
@@ -709,7 +717,8 @@ private fun FloatArray.decodeFingerprintOrNull(): Long? {
  */
 public suspend fun IndexStore.loadStoredLayout(): StoredLibraryLayout {
     val current = load(LibraryLayout.cacheVersion).orEmpty()
-    // An old exact layout remains a warm start when entering the experimental build.
+    // The experimental backend can warm-start only from the same fusion version. Never seed
+    // this projection with pre-v3 coordinates, even if the raw input fingerprint matches.
     val legacy = current.isEmpty() && LibraryLayout.experimentalBackend
     val stored = if (legacy) load(LibraryLayout.VERSION).orEmpty() else current
     val positions = LinkedHashMap<TrackId, FloatArray>(stored.size)

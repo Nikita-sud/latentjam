@@ -46,6 +46,7 @@ class LibraryVectorCoverageTest {
 
         assertEquals(built.trackIds, covered.trackIds)
         assertEquals(built.source, covered.source)
+        assertEquals(built.dim, covered.dim)
         assertEquals(built.fingerprint, covered.fingerprint)
         assertEquals(LibraryVectorSource.AUDIO_AND_METADATA, covered.source)
     }
@@ -66,6 +67,7 @@ class LibraryVectorCoverageTest {
         assertEquals(LibraryVectorSource.METADATA, built.source, "fixture must exercise the fallback")
         assertEquals(built.trackIds, covered.trackIds)
         assertEquals(built.source, covered.source)
+        assertEquals(built.dim, covered.dim)
         assertEquals(built.fingerprint, covered.fingerprint)
     }
 
@@ -84,6 +86,7 @@ class LibraryVectorCoverageTest {
         assertEquals(LibraryVectorSource.AUDIO, built.source, "fixture must exercise the audio path")
         assertEquals(built.trackIds, covered.trackIds)
         assertEquals(built.source, covered.source)
+        assertEquals(built.dim, covered.dim)
         assertEquals(built.fingerprint, covered.fingerprint)
     }
 
@@ -139,6 +142,7 @@ class LibraryVectorCoverageTest {
 
         assertEquals(built.trackIds, covered.trackIds)
         assertEquals(built.source, covered.source)
+        assertEquals(built.dim, covered.dim)
         assertEquals(built.fingerprint, covered.fingerprint)
     }
 

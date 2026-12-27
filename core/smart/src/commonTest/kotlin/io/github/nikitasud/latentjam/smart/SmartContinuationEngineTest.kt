@@ -337,7 +337,7 @@ internal class SmartContinuationEngineTest {
     fun `a library of one artist keeps getting SMART plans after the walk spends the artist`() = runTest {
         // A single band: the artist cap ends every walk at its sixth pick, and the next plan resumes it.
         val band = tracks.map { it.copy(artist = "The Band") }
-        val index = InMemoryVectorIndex(960)
+        val index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM)
         val engine = engine(continuation = true, library = band, index = index)
         // The reference walks read the vectors the engine indexed: the fixture's satellites tie exactly,
         // so a rounding difference would break those ties differently.
@@ -510,12 +510,12 @@ internal class SmartContinuationEngineTest {
         judged: Boolean = false,
         runPenalty: Float = 0f,
         library: List<TrackDescriptor> = tracks,
-        index: InMemoryVectorIndex = InMemoryVectorIndex(960),
+        index: InMemoryVectorIndex = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM),
     ) = DefaultSimilarityEngine(
         backend = FakeEmbeddingBackend(vectors), index = index,
         store = FakeIndexStore(),
         config = SmartEngineConfig(
-            embeddingDim = 960, modelVersion = "walk-test", continueAfterExhaustion = continuation,
+            embeddingDim = AUDIO_EMBEDDING_DIM, modelVersion = "walk-test", continueAfterExhaustion = continuation,
             judgedScoring = judged, artistRunPenalty = runPenalty,
         ),
         dispatcher = Dispatchers.Default.limitedParallelism(1, "walk-test"),

@@ -149,7 +149,7 @@ private fun secondaryMacroLabel(macro: MapMacroLabel, regions: List<LibraryWorld
 
 internal fun standaloneMinZoom(world: LibraryWorld?): Float = when {
     world == null -> 1f
-    world.nameSource == LibraryWorldNameSource.GENERIC -> TINY_STANDALONE_MIN_ZOOM
+    world.nameSource == LibraryWorldNameSource.GENERIC && world.semanticTitle == null -> TINY_STANDALONE_MIN_ZOOM
     world.tracks.size < MID_OVERVIEW_STANDALONE_TRACKS -> TINY_STANDALONE_MIN_ZOOM
     world.tracks.size < MIN_OVERVIEW_STANDALONE_TRACKS -> MID_STANDALONE_MIN_ZOOM
     else -> 1f
@@ -214,7 +214,7 @@ internal fun buildMapLabelAnchors(
 }
 
 private fun macroFamilyTitle(world: LibraryWorld): String? {
-    if (world.nameSource == LibraryWorldNameSource.GENERIC || world.semanticTitle != null) return null
+    if (world.nameSource == LibraryWorldNameSource.GENERIC || world.semanticTitle?.fromSound == false) return null
     val votes = LinkedHashMap<String, Int>()
     val displayFor = HashMap<String, String>()
     for (track in world.tracks) {

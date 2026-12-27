@@ -13,7 +13,7 @@ import org.koin.core.module.Module
  *
  * ### Contract
  * - [embed] returns a vector of exactly [SmartEngineConfig.embeddingDim]
- *   floats (960 in production, the chain's own hard audio width). The engine
+ *   floats (384 in production, the chain's own hard audio width). The engine
  *   validates this and rejects misbehaving backends with
  *   [EngineError.BackendFailure].
  * - Failures are RETURNED, not thrown: wrap the typed reason as

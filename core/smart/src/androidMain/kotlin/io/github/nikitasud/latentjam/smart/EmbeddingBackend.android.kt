@@ -39,7 +39,7 @@ import org.koin.dsl.module
  * - Input `waveform`: `[1, 320000]` float32 — 10 s of mono audio in `[-1, 1]`
  *   at 32 kHz. The mel frontend (Conv1d STFT) is INSIDE the graph, so this
  *   backend feeds raw waveform — no DSP to keep in sync with training.
- * - Output `embedding`: `[1, 960]` float32, L2-normalized in-graph.
+ * - Output `embedding`: `[1, 384]` float32, L2-normalized in-graph.
  *
  * ### Track pooling
  * [embed] runs up to three deterministic windows (20 % / 50 % / 80 % of the
@@ -143,12 +143,14 @@ internal class OnnxEmbeddingBackend(
     override suspend fun loadSemanticModel(): Result<Unit> {
         if (semanticSession != null) return Result.success(Unit)
         return try {
-            // The head must be the one fitted on this encoder's vectors (audit 2026-10-20 #1).
-            val fittedOn = context.assets.open(SEMANTIC_VERSION_PATH).bufferedReader().use { r ->
+            // encoder= pins the runtime pairing. fitted_encoder= records where the head was trained.
+            val pairedEncoder = context.assets.open(SEMANTIC_VERSION_PATH).bufferedReader().use { r ->
                 r.readLines().firstOrNull { it.startsWith("encoder=") }?.removePrefix("encoder=")?.trim()
             }
             val encoder = context.assets.open(EMBEDDING_VERSION_PATH).bufferedReader().use { it.readLine()?.trim() }
-            check(fittedOn == encoder) { "semantic head fitted on encoder $fittedOn, the bundled encoder is $encoder" }
+            check(!encoder.isNullOrBlank() && pairedEncoder == encoder) {
+                "semantic head paired with $pairedEncoder, the bundled encoder is $encoder"
+            }
             val semanticBytes = context.assets.open(SEMANTIC_ASSET_PATH).use { it.readExactly() }
             semanticSession = createOrtSession(semanticBytes)
             Result.success(Unit)

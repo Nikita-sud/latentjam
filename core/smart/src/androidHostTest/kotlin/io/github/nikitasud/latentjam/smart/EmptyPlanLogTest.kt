@@ -24,12 +24,12 @@ internal class EmptyPlanLogTest {
         }
         val store = FakeIndexStore().apply {
             snapshots[MODEL] = library.mapIndexed { i, track ->
-                track.id to FloatArray(960).also { it[i % 960] = 1f; it[(i * 31 + 17) % 960] += 0.3f }
+                track.id to FloatArray(AUDIO_EMBEDDING_DIM).also { it[i % AUDIO_EMBEDDING_DIM] = 1f; it[(i * 31 + 17) % AUDIO_EMBEDDING_DIM] += 0.3f }
             }.toMap()
         }
         val engine = DefaultSimilarityEngine(
-            backend = FakeEmbeddingBackend(), index = InMemoryVectorIndex(960), store = store,
-            config = SmartEngineConfig(embeddingDim = 960, modelVersion = MODEL), dispatcher = Dispatchers.Default,
+            backend = FakeEmbeddingBackend(), index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM), store = store,
+            config = SmartEngineConfig(embeddingDim = AUDIO_EMBEDDING_DIM, modelVersion = MODEL), dispatcher = Dispatchers.Default,
         )
         assertTrue(engine.initialize().isSuccess)
 

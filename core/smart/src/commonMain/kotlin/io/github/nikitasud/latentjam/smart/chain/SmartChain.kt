@@ -408,7 +408,7 @@ internal class SmartChain(
         // Pool positions carry snapshot rows; the semantic z-scores and fused candidate block are
         // computed per pool position so everything lines up with candidate `pool[i]` below.
         var poolRows = pool.toIntArray()
-        // Fused candidate block: `[960 raw audio ⊕ 384 unit-norm text]` per row, with absent text
+        // Fused candidate block: `[384 raw audio ⊕ 384 unit-norm text]` per row, with absent text
         // zero-filled (the trained text-dropout path). The default keeps this pool for the walk;
         // continuation mode repacks the same buffer after a refill. Short pools stay zero-padded:
         // the scorer graph has the pool size baked in.
@@ -538,7 +538,12 @@ internal class SmartChain(
 
         // Semantic reference for the active intent: fixed at the original pick by default,
         // recomputed after each pool refill in continuation mode.
-        var zSeed = chainSemanticZ(seedRow, poolRows)
+        var zSeed = if (continueAfterExhaustion) FloatArray(0) else chainSemanticZ(seedRow, poolRows)
+        var intentAffinity: IntentAffinity? = null
+        val credits = snapshot.centeredText?.takeIf {
+            tuning.openingAffinity && tuning.engineB && tuning.theme != null && !live &&
+                it.present(seedRow) && snapshot.semanticText?.present(seedRow) == true
+        }
 
         // A pool position still in the running this hop: not already picked, and past the artist
         // cap and repeated-title filters. Shared by the scoring loop and the tail re-anchor
@@ -553,6 +558,7 @@ internal class SmartChain(
 
         var intentMovedThisHop = false
         while (chain.size < length) {
+            var adjustment: FloatArray? = null
             intentMovedThisHop = false
             if (continueAfterExhaustion) {
                 // Exclusions are track ids (snapshot rows), never positions in a changing pool.
@@ -615,10 +621,20 @@ internal class SmartChain(
                 seedGenreSupport = MetadataRerank.seedGenreSupport(
                     seedGenres, pool.asSequence().map { snapshot.tracks[it].meta }.asIterable(),
                 )
-                zSeed = chainSemanticZ(intentRow, poolRows)
+                val text = textZ(intentRow, poolRows)
+                zSeed = chainSemanticZ(intentRow, poolRows, text)
+                // Keep marked transitions intact. When the niche runs out, all views must
+                // follow the same new reference as the rest of the walk.
+                if (credits != null && text != null &&
+                    companions.groupsOf(intentRow).isEmpty() && companions.groupsOf(anchorRow).isEmpty()
+                ) {
+                    val evidence = intentAffinity?.takeIf { it.reference == intentRow }
+                        ?: IntentAffinity(intentRow, cosinesFor(intentRow).audio, credits).also { intentAffinity = it }
+                    adjustment = evidence.adjustment(poolRows, zSeed, text)
+                }
             }
             // Previous-pick-relative semantic z: recomputed each hop against the current anchor.
-            val zPrev = chainSemanticZ(anchorRow, poolRows)
+            val zPrev = if (anchorRow == intentRow) zSeed else chainSemanticZ(anchorRow, poolRows)
             // Inside a widened ring the ring keeps the walk near its reference; the previous pick
             // decides among the ring's tracks (multiplying by 1 leaves every other score unchanged).
             val seedPull = if (continueAfterExhaustion && ring < Reanchor.NICHE_COS) tuning.ringSeedPull else 1f
@@ -672,7 +688,7 @@ internal class SmartChain(
                 }
             }
             val logits = if (live) {
-                // Fused state = 960 encoder state ⊕ 384 unit-norm session-text-centroid.
+                // Fused state = 384 encoder state ⊕ 384 unit-norm session-text-centroid.
                 val scorerState = ScorerPacking.packState(state, centroid)
                 runCatching { runtime!!.score(scorerState, candidates) }
                     .onFailure { live = false }
@@ -741,8 +757,9 @@ internal class SmartChain(
                 // anchor has no semantic vector or too few pool members do, leaving score unchanged.
                 // zSeedActive == zSeed except on an exhausted tail hop (medoid reference). A bonus
                 // needs the candidate to sound like its reference (soundBackedZ).
-                val semantic = seedPull * ChainConfig.SEM_CHAIN_SEED_GRAVITY * soundBackedZ(zSeedActive[i], seedCos) +
+                var semantic = seedPull * ChainConfig.SEM_CHAIN_SEED_GRAVITY * soundBackedZ(zSeedActive[i], seedCos) +
                     ChainConfig.SEM_CHAIN_PREV_BLEND * soundBackedZ(zPrev[i], anchorCos)
+                if (adjustment != null) semantic += seedPull * adjustment[i]
                 score += if (tuning.semanticWeight == 1f) semantic else tuning.semanticWeight * semantic
                 // Typicality: the axis centering removes. Off (0f) unless the caller opts in, so
                 // the recorded parity fixtures and every shipped queue are unchanged by default.
@@ -1678,10 +1695,13 @@ internal class SmartChain(
         return snapshot.centeredAudio.dotWith(effSeed, row)
     }
 
-    private fun chainSemanticZ(refRow: Int, poolRows: IntArray): FloatArray {
+    private fun textZ(refRow: Int, poolRows: IntArray): FloatArray? {
+        val rows = if (tuning.engineB && snapshot.semanticText != null) snapshot.semanticText else snapshot.centeredText
+        return SemanticZ.poolZ(rows, refRow, poolRows)
+    }
+
+    private fun chainSemanticZ(refRow: Int, poolRows: IntArray, zText: FloatArray? = textZ(refRow, poolRows)): FloatArray {
         val zDesc = SemanticZ.poolZ(snapshot.centeredDescriptor, refRow, poolRows)
-        val textRows = if (tuning.engineB && snapshot.semanticText != null) snapshot.semanticText else snapshot.centeredText
-        val zText = SemanticZ.poolZ(textRows, refRow, poolRows)
         return SemanticZ.combine(zDesc, zText, poolRows.size)
     }
 

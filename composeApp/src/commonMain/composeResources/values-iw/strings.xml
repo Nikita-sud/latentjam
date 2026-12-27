@@ -100,6 +100,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">אחרי כמה שירים, העמוד הזה יתמלא בדברים ששווה לחזור אליהם.</string>
+    <string name="foryou_play_all">הפעלת הכול</string>
+    <string name="foryou_resume">המשך</string>
     <string name="foryou_section_continue">עוד לא הסתיימו</string>
     <string name="foryou_section_worth_revisiting">לא נשמעו מזמן</string>
     <string name="foryou_section_worlds">המיקסים שלך</string>
@@ -133,7 +135,7 @@
     </plurals>
 
     <string name="map_headline_worlds">%1$s ב־%2$s. אפשר להקיש על אזור כדי לשמוע מה יש בו.</string>
-    <string name="map_headline_worlds_partial">%1$d מתוך %2$s ב־%3$s. אפשר להקיש על אזור כדי לשמוע מה יש בו.</string>
+    <string name="map_headline_worlds_partial">%2$s במפה · %3$s · %1$d בקבוצות</string>
     <string name="map_headline_plays">באזורי המפה, חצי מכל ההשמעות מגיעות מ־%1$s — %2$d% מהשירים שבהם.</string>
     <string name="map_headline_never_played">באזורי המפה, %1$d מתוך %2$s לא הושמעו אף פעם. באזור "%3$s" עוד לא נשמעו %4$d%.</string>
     <string name="map_headline_skips">הכי הרבה דילוגים הם באזור "%1$s" — %2$d% מההפעלות.</string>
@@ -153,7 +155,8 @@
     <string name="map_empty_too_large">בספרייה שלך יש %1$s — יותר מ־%2$s שהמפה יכולה להציג כרגע.</string>
 
     <string name="map_legend_selected">האזור שנבחר</string>
-    <string name="map_legend_rest">שאר הספרייה</string>
+    <string name="map_legend_rest">אזורים אחרים</string>
+    <string name="map_legend_outside">ללא קבוצה</string>
     <string name="map_dot_outside_hint">האזור הקרוב ביותר: %1$s</string>
     <string name="map_legend_never">לא הושמע אף פעם</string>
     <string name="map_legend_played">הושמע לפחות פעם אחת</string>
@@ -175,6 +178,11 @@
     <string name="cd_shuffle_smart">ערבוב SMART פועל. הקשה לשינוי.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">לפי טקסט</string>
+    <string name="search_by_sound">לפי צליל</string>
+    <string name="search_sound_placeholder">תיאור של צליל או אווירה</string>
+    <string name="search_sound_hint">אפשר לנסות ״פסנתר עדין״ או ״תזמורת אפית״</string>
+    <string name="search_sound_unavailable">לחיפוש לפי צליל נדרשים שירים שעברו ניתוח ב־SMART.</string>
     <string name="search_placeholder">שיר, אמן או מילים</string>
     <string name="cd_close_search">סגירת החיפוש</string>
     <string name="cd_clear_query">ניקוי החיפוש</string>

@@ -36,7 +36,7 @@ public interface IosInferenceProvider {
     /** Returns null on success, otherwise a human-readable local error. */
     public fun loadSemantic(): String?
 
-    /** Batched `[batch, 960] -> [batch, 27]` universal semantic-head inference. */
+    /** Batched `[batch, 384] -> [batch, 27]` universal semantic-head inference. */
     public fun classifySemantics(
         embeddings: FloatArray,
         batchSize: Int,

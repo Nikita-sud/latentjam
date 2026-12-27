@@ -136,7 +136,7 @@ internal class CompanionPointsTest {
             add(unit(0 to 1f) to "Seed")
             for (i in 1..4) add(unit(0 to 0.45f, (100 + i) to 0.9f) to "Marked")
             for (k in 5..24) add(unit(0 to 1f, (200 + k) to 0.45f) to "Close $k")
-            for (k in 25..44) add(unit(0 to -1f, (400 + k) to 0.5f) to "Filler $k")
+            for (k in 25..44) add(unit(0 to -1f, (320 + k) to 0.5f) to "Filler $k")
         }
         return snapshotOf(tracks)
     }
@@ -149,7 +149,7 @@ internal class CompanionPointsTest {
             add(unit(0 to 0.45f, 101 to -0.9f) to "Down")
             for (k in 3..4) add(unit(0 to -1f, (300 + k) to 0.5f) to "Spare $k")
             for (k in 5..12) add(unit(0 to 1f, (200 + k) to 0.45f) to "Close $k")
-            for (k in 13..30) add(unit(0 to -1f, (400 + k) to 0.5f) to "Filler $k")
+            for (k in 13..30) add(unit(0 to -1f, (320 + k) to 0.5f) to "Filler $k")
         }
         return snapshotOf(tracks)
     }
@@ -171,7 +171,7 @@ internal class CompanionPointsTest {
                 add(unit(0 to otherCloseness, 1 to 0.3f, (30 + j) to far) to if (othersByOneArtist) "B" else "B$j")
             }
             for (k in 1..12) add(unit(0 to -1f, (60 + k) to 0.5f) to "Filler $k")
-            for (k in 1..unrelated) add(unit((600 + k) to 1f) to "Unrelated $k")
+            for (k in 1..unrelated) add(unit((100 + k) to 1f) to "Unrelated $k")
         }
         return snapshotOf(tracks)
     }

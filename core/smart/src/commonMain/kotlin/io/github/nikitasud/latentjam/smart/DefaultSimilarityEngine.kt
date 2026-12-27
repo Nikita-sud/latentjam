@@ -23,6 +23,7 @@ import io.github.nikitasud.latentjam.smart.chain.SmartSnapshot
 import io.github.nikitasud.latentjam.smart.chain.SmartTrack
 import io.github.nikitasud.latentjam.smart.chain.TrackMeta
 import io.github.nikitasud.latentjam.smart.chain.applyLibraryEnergy
+import io.github.nikitasud.latentjam.smart.cluster.LibraryLayout
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorCoverage
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorRows
 import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorFusion
@@ -36,6 +37,7 @@ import io.github.nikitasud.latentjam.smart.text.ArtistSets
 import io.github.nikitasud.latentjam.smart.text.CreditSegments
 import io.github.nikitasud.latentjam.smart.text.KnownArtists
 import io.github.nikitasud.latentjam.smart.text.TextEncoder
+import io.github.nikitasud.latentjam.smart.text.TrustedMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -1002,12 +1004,19 @@ internal class DefaultSimilarityEngine(
         }
 
     override suspend fun libraryMixRows(ids: List<TrackId>): LibraryVectorRows? =
+        libraryRows(ids, LibraryVectorFusion.METADATA_WEIGHT)
+
+    override suspend fun libraryLayoutRows(ids: List<TrackId>): LibraryVectorRows? =
+        libraryRows(ids, LibraryLayout.METADATA_WEIGHT)
+
+    private suspend fun libraryRows(ids: List<TrackId>, metadataWeight: Float): LibraryVectorRows? =
         withContext(dispatcher) {
             mutex.withLock {
                 if (mutableState.value !is EngineState.Ready) return@withLock null
                 val coverage = mixCoverageLocked(ids) ?: return@withLock null
                 val writer = LibraryVectorFusion.rowWriter(
                     coverage = coverage,
+                    metadataWeight = metadataWeight,
                     audioDim = config.embeddingDim,
                     metadataDim = TextEncoder.TEXT_DIM,
                 )
@@ -1171,6 +1180,30 @@ internal class DefaultSimilarityEngine(
                     ?.takeIf { it.size == TextEncoder.TEXT_DIM && it.all(Float::isFinite) }
                     ?: return@withLock emptyList()
                 target.nearest(vector, limit, exclude = notShownIds)
+            }
+        }
+
+    override val supportsSoundSearch: Boolean
+        get() = config.modelVersion == AUDIO_MODEL_VERSION && config.embeddingDim == AUDIO_EMBEDDING_DIM &&
+            textEncoder?.supportsSoundSearch == true
+
+    override suspend fun soundSearch(query: String, limit: Int): List<ScoredTrack> =
+        withContext(dispatcher) {
+            mutex.withLock {
+                if (limit <= 0 || query.isBlank() || !supportsSoundSearch || !textEncoderLoaded ||
+                    mutableState.value !is EngineState.Ready || audioRestoreFailed || index.size == 0
+                ) return@withLock emptyList()
+                try {
+                    val vector = textEncoder?.encodeAudioQuery(query.trim()) ?: return@withLock emptyList()
+                    if (vector.size != config.embeddingDim ||
+                        vector.sumOf { it.toDouble() * it } !in 0.997..1.003
+                    ) return@withLock emptyList()
+                    index.nearest(vector, minOf(limit, index.size), exclude = notShownIds)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
         }
 
@@ -1359,6 +1392,8 @@ internal class DefaultSimilarityEngine(
             } else {
                 null
             }
+            // A missing or evicted walk is not sufficient to identify a fresh playback start.
+            val freshStart = continueWalk && precedingTrackIds.isEmpty() && judged && activeEngineB
             val runPenalty = if (judged) artistRunPenalty else 0f
             val tuning = if (judged) {
                 ChainTuning(
@@ -1378,6 +1413,7 @@ internal class DefaultSimilarityEngine(
                     companionPoints = Rerank.COMPANION_POINTS,
                     personal = personal?.let { PersonalTerm(snapshot, it) },
                     engineB = activeEngineB,
+                    openingAffinity = freshStart,
                 )
             } else {
                 ChainTuning(
@@ -1417,9 +1453,16 @@ internal class DefaultSimilarityEngine(
             // Otherwise bridge the selected tracks locally before handing the plan to playback; a
             // continued walk is bridged from the queue's last track, which plays right before it.
             val continuedFrom = if (continued != null) snapshot.rowOf(seed.id).takeIf { it >= 0 } else null
-            val rows = if (companionGroups.isEmpty()) {
+            // A cache miss or a failed resume can also leave continued null during a top-up.
+            // Only protect a real playback start. Unrelated marked lists have no edges in this plan.
+            val protectOpening = freshStart &&
+                companionGroups.none { group ->
+                    seed.id in group || chain.rows.any { row -> snapshot.tracks[row].id in group }
+                }
+            val rows = if (companionGroups.isEmpty() || protectOpening) {
                 JourneySequencer.order(
                     snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty,
+                    preserveStart = protectOpening,
                 )
             } else if (judged) {
                 JourneySequencer.order(
@@ -1537,6 +1580,15 @@ internal class DefaultSimilarityEngine(
         return after.any { track in it && it !in held }
     }
 
+    private suspend fun IndexStore.clearAudioAnalysis(current: String, previous: List<String>) {
+        if (this is VersionedIndexStore) {
+            // A custom engine may share the directory. Only the bundled encoder also owns the rollback files.
+            clearAnalysisVersions(current, if (config.modelVersion == AUDIO_MODEL_VERSION) previous else emptyList())
+        } else {
+            clear()
+        }
+    }
+
     override suspend fun clearAnalysis() {
         withContext(dispatcher) {
             mutex.withLock {
@@ -1546,18 +1598,28 @@ internal class DefaultSimilarityEngine(
                 val semMetadataSnapshot = currentSemTextSnapshot()
                 val failures = mutableListOf<Throwable>()
 
-                // Both deletions are attempted even if the first fails. Memory stays live until
+                // All vector deletions are attempted even if the first fails. Memory stays live until
                 // every durable snapshot has been deleted, so a caller never observes a cleared
                 // engine while an old snapshot is still known to be recoverable on restart.
                 // Cancellation is not a failure: collectClearFailure rethrows it, so a cancelled
                 // clear surfaces as cancellation instead of as a repair the caller cannot run, and
                 // marks both indexes for rewriting, since a deletion may already have happened.
-                runCatching { store.clear() }.onFailure { collectClearFailure(failures, it) }
+                runCatching { store.clearAudioAnalysis(config.modelVersion, listOf(A0_AUDIO_VERSION, PTQ_AUDIO_VERSION)) }
+                    .onFailure { collectClearFailure(failures, it) }
                 textStore?.let { target ->
                     runCatching { target.clear() }.onFailure { collectClearFailure(failures, it) }
                 }
                 semTextStore?.let { target ->
                     runCatching { target.clear() }.onFailure { collectClearFailure(failures, it) }
+                }
+                // Energy depends on the audio model and its head. Delete it last so failed vector resets keep it warm.
+                if (failures.isEmpty() && energyStore != null) {
+                    runCatching {
+                        energyStore.clearAudioAnalysis(energyVersion(config.modelVersion), listOf(A0_ENERGY_VERSION, PTQ_ENERGY_VERSION))
+                    }.onFailure {
+                        collectClearFailure(failures, it)
+                        persistEnergies()
+                    }
                 }
                 if (failures.isNotEmpty()) {
                     // A successful deletion paired with a failed/ambiguous one would leave the two
@@ -1590,7 +1652,7 @@ internal class DefaultSimilarityEngine(
                 }
 
                 generation++
-                // Both stored files are gone, so there is nothing left to protect: an index this session could not read no
+                // The snapshots are gone, so there is nothing left to protect: an index this session could not read no
                 // longer blocks analysis, and the rebuild starts now instead of at the next launch.
                 audioRestoreFailed = false
                 audioRestoreRetried = false
@@ -1953,7 +2015,8 @@ internal class DefaultSimilarityEngine(
         val facts = trustedPackFacts()
         return TextEncoder.metadataString(
             genre = genre,
-            artist = artist,
+            // The pack may have resolved a real primary credit behind a placeholder display tag.
+            artist = TrustedMetadata.artist(artist),
             title = title,
             year = year,
             originalYear = originalYear,
@@ -2573,8 +2636,8 @@ internal class DefaultSimilarityEngine(
         semTextRow = if (useEngineB) currentSemTextRow(this) else null,
         energy = energy ?: Float.NaN,
         meta = TrackMeta(
-            title, artist, rankingAlbum, genre, year, durationMs,
-            primaryArtist = artists.firstOrNull(),
+            title, TrustedMetadata.artist(artist), rankingAlbum, genre, year, durationMs,
+            primaryArtist = TrustedMetadata.artist(artists.firstOrNull()),
             originalYear = originalYear,
             artistSet = keys,
             artistLanguages = packLanguagesOf(this),
@@ -2703,6 +2766,7 @@ internal class DefaultSimilarityEngine(
         val credits = if (track.artists.size > 1) track.artists else listOf(track.artist.orEmpty())
         val keys = LinkedHashSet<Long>()
         for ((i, credit) in credits.withIndex()) {
+            if (TrustedMetadata.artist(credit) == null) continue
             val set = ArtistSets.parse(credit, if (i == 0) track.title else null, knownArtists)
             keys += set.artists.filter { it !in set.featured }
         }
@@ -2786,7 +2850,7 @@ internal class DefaultSimilarityEngine(
             revision = indexRevision,
             requestedIds = ids.toList(),
             coverage = space?.let {
-                LibraryVectorCoverage(it.trackIds, it.source, it.fingerprint)
+                LibraryVectorCoverage(it.trackIds, it.source, it.fingerprint, it.dim)
             },
         )
     }
@@ -2821,11 +2885,15 @@ internal class DefaultSimilarityEngine(
         const val ENERGY_HIGH_INDEX = 6
         const val ENERGY_LOW_INDEX = 5
 
-        /** The e store's version key: the semantic head's output on this encoder's vectors. */
-        const val ENERGY_VERSION = "semantic-energy-v1"
+        // Exact names from 0.9.9 and the first S384 preview, independent of future model versions.
+        const val A0_AUDIO_VERSION = "mnv4-960-clean-a0-fma-v1-p50q4aq"
+        const val A0_ENERGY_VERSION = "semantic-energy-v1-$A0_AUDIO_VERSION"
+        const val PTQ_AUDIO_VERSION = "s384-c62500-b32-v1"
+        const val PTQ_ENERGY_VERSION = "semantic-27-s384c-b32-effects-pilot-v1-$PTQ_AUDIO_VERSION"
 
         /** The e cache is keyed by the encoder that produced the vectors as well as the head that read them. */
-        fun energyVersion(encoder: String): String = "$ENERGY_VERSION-$encoder"
+        fun energyVersion(encoder: String): String =
+            if (encoder == AUDIO_MODEL_VERSION) AUDIO_ENERGY_VERSION else "$SEMANTIC_MODEL_VERSION-$encoder"
 
         const val AUDIO_IDENTITY_VERSION = "audio-v1"
         private val HUB_RETRY_AFTER = kotlin.time.Duration.parse("5m")

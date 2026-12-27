@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Оркестрові саундтреки</string>
+    <string name="sound_mix_dance_pop">Танцювальний поп</string>
+    <string name="sound_mix_acoustic">Акустичні гітари</string>
+    <string name="sound_mix_ballads">Ліричні балади</string>
+    <string name="sound_mix_edm">Електронний драйв</string>
+    <string name="sound_mix_downtempo">Лаунж і даунтемпо</string>
+    <string name="sound_mix_jazz">Джазовий грув</string>
+    <string name="sound_mix_folk">Народні мотиви</string>
+    <string name="sound_mix_dark">Похмуре звучання</string>
+    <string name="sound_mix_beats">Біти й семпли</string>
+    <string name="sound_mix_groove">Легкий грув</string>
+    <string name="sound_mix_dream">Мрійливе звучання</string>
+    <string name="sound_mix_soaring">Натхненні мелодії</string>
+    <string name="sound_mix_piano">Тихе фортепіано</string>
+    <string name="sound_mix_ambient">Повітряний ембієнт</string>
+    <string name="sound_mix_synth">Пульс синтезаторів</string>
+    <string name="sound_mix_funk">Ритми фанку</string>
+    <string name="sound_mix_disco">Ритми диско</string>
+    <string name="sound_mix_rock">Гітарний рок</string>
+    <string name="sound_mix_heavy">Важкі рифи</string>
+    <string name="sound_mix_rap">Реп і біти</string>
+    <string name="sound_mix_trap">Треп і бас</string>
+    <string name="sound_mix_club">Клубні ритми</string>
+    <string name="sound_mix_latin">Латинські ритми</string>
+    <string name="sound_mix_indie">Інді-гітари</string>
+    <string name="sound_mix_soul">Соул-вокал</string>
+    <string name="sound_mix_bass">Потужні дропи</string>
+    <string name="sound_mix_breaks">Ламані ритми</string>
+    <string name="sound_mix_fast">Швидко й гучно</string>
+    <string name="sound_mix_calm">Спокійні мелодії</string>
+    <string name="sound_mix_classical">Камерні струнні</string>
+    <string name="sound_mix_cinematic">Кінематографічна напруга</string>
+</resources>

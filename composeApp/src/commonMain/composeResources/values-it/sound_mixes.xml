@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Colonne sonore orchestrali</string>
+    <string name="sound_mix_dance_pop">Pop da ballare</string>
+    <string name="sound_mix_acoustic">Chitarre acustiche</string>
+    <string name="sound_mix_ballads">Dolci ballate</string>
+    <string name="sound_mix_edm">Energia elettronica</string>
+    <string name="sound_mix_downtempo">Lounge a ritmo lento</string>
+    <string name="sound_mix_jazz">Groove jazz</string>
+    <string name="sound_mix_folk">Melodie popolari</string>
+    <string name="sound_mix_dark">Sonorità cupe</string>
+    <string name="sound_mix_beats">Beat e campioni</string>
+    <string name="sound_mix_groove">Groove morbido</string>
+    <string name="sound_mix_dream">Suoni sognanti</string>
+    <string name="sound_mix_soaring">Melodie travolgenti</string>
+    <string name="sound_mix_piano">Piano delicato</string>
+    <string name="sound_mix_ambient">Ambient etereo</string>
+    <string name="sound_mix_synth">Pulsazioni di synth</string>
+    <string name="sound_mix_funk">Ritmi funk</string>
+    <string name="sound_mix_disco">Ritmi disco</string>
+    <string name="sound_mix_rock">Rock e chitarre</string>
+    <string name="sound_mix_heavy">Riff pesanti</string>
+    <string name="sound_mix_rap">Rap e beat</string>
+    <string name="sound_mix_trap">Trap e bassi</string>
+    <string name="sound_mix_club">Ritmi da club</string>
+    <string name="sound_mix_latin">Ritmi latini</string>
+    <string name="sound_mix_indie">Chitarre indie</string>
+    <string name="sound_mix_soul">Voci soul</string>
+    <string name="sound_mix_bass">Bassi esplosivi</string>
+    <string name="sound_mix_breaks">Ritmi spezzati</string>
+    <string name="sound_mix_fast">Velocità e potenza</string>
+    <string name="sound_mix_calm">Melodie rilassanti</string>
+    <string name="sound_mix_classical">Archi da camera</string>
+    <string name="sound_mix_cinematic">Suspense da film</string>
+</resources>

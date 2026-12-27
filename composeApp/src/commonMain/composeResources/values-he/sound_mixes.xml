@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">פסקולים תזמורתיים</string>
+    <string name="sound_mix_dance_pop">פופ לרחבה</string>
+    <string name="sound_mix_acoustic">גיטרות אקוסטיות</string>
+    <string name="sound_mix_ballads">בלדות רכות</string>
+    <string name="sound_mix_edm">אנרגיה אלקטרונית</string>
+    <string name="sound_mix_downtempo">לאונג׳ בקצב איטי</string>
+    <string name="sound_mix_jazz">גרוב של ג׳אז</string>
+    <string name="sound_mix_folk">מנגינות עממיות</string>
+    <string name="sound_mix_dark">צלילים אפלים</string>
+    <string name="sound_mix_beats">ביטים וסימפולים</string>
+    <string name="sound_mix_groove">גרוב נינוח</string>
+    <string name="sound_mix_dream">צלילים חלומיים</string>
+    <string name="sound_mix_soaring">מנגינות מעוררות השראה</string>
+    <string name="sound_mix_piano">פסנתר שקט</string>
+    <string name="sound_mix_ambient">אמביינט מרחף</string>
+    <string name="sound_mix_synth">פעימות סינתיסייזר</string>
+    <string name="sound_mix_funk">מקצבי פאנק גרוביים</string>
+    <string name="sound_mix_disco">מקצבי דיסקו</string>
+    <string name="sound_mix_rock">רוק גיטרות</string>
+    <string name="sound_mix_heavy">ריפים כבדים</string>
+    <string name="sound_mix_rap">ראפ וביטים</string>
+    <string name="sound_mix_trap">טראפ ובס</string>
+    <string name="sound_mix_club">מקצבי מועדונים</string>
+    <string name="sound_mix_latin">מקצבים לטיניים</string>
+    <string name="sound_mix_indie">גיטרות אינדי</string>
+    <string name="sound_mix_soul">קולות הסול</string>
+    <string name="sound_mix_bass">דרופים של בס</string>
+    <string name="sound_mix_breaks">מקצבים שבורים</string>
+    <string name="sound_mix_fast">מהיר ורועש</string>
+    <string name="sound_mix_calm">מנגינות שלוות</string>
+    <string name="sound_mix_classical">כלי קשת קאמריים</string>
+    <string name="sound_mix_cinematic">מתח קולנועי</string>
+</resources>

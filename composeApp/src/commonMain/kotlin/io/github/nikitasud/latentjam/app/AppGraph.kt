@@ -227,17 +227,13 @@ object AppGraph {
                     loudnessMeterModule(),
                     listeningHistoryModule(),
                     module {
-                        // Retrieval-distilled MNv4 audio (pruned, 4-bit) + learned optional
-                        // text, fully local.
+                        // Local S384-C audio (QAT, Q4 projections in blocks of 32) and optional text.
                         single {
                             SmartEngineConfig(
-                                embeddingDim = 960,
                                 modelLocator = "ml/mnv4_audio.onnx",
                                 // Must match assets/ml/embedding_version.txt;
                                 // keys the persisted index snapshot, so a new encoder
                                 // re-indexes the library instead of mixing two spaces.
-                                // The FMA-only A0 encoder: every audio asset the ranker
-                                // uses (tagger, semantic head, audioWeight, the energy constants) was fitted on it.
                                 modelVersion = io.github.nikitasud.latentjam.smart.AUDIO_MODEL_VERSION,
                                 // EXPERIMENT CONCLUDED, off. Two weeks live at 0.3f
                                 // (2026-07-27 → 08-12): SMART skip rate 0.469 pre vs 0.463

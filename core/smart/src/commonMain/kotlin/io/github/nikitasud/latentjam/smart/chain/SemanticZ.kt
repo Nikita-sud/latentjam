@@ -58,33 +58,32 @@ internal object SemanticZ {
         if (rows == null) return null
         val has = rows.has ?: return null
         if (refRow < 0 || refRow >= has.size || !has[refRow]) return null
-        val n = poolRows.size
-        val sims = FloatArray(n)
-        val valid = BooleanArray(n)
-        var validCount = 0
-        for (k in 0 until n) {
+        val sims = FloatArray(poolRows.size) { k ->
             val row = poolRows[k]
-            if (row < 0 || row >= has.size || !has[row]) continue
-            val dot = rows.dot(refRow, row)
-            sims[k] = dot
-            valid[k] = true
-            validCount++
+            if (row in has.indices && has[row]) rows.dot(refRow, row) else Float.NaN
         }
-        if (validCount < MIN_VALID) return null
+        return standardize(sims)
+    }
 
-        var mean = 0.0
-        for (k in 0 until n) if (valid[k]) mean += sims[k]
-        mean /= validCount
-        var varSum = 0.0
-        for (k in 0 until n) if (valid[k]) {
-            val d = sims[k] - mean
-            varSum += d * d
+    /** Use each space's own scale. Missing or invalid rows neither shift the mean nor receive a vote. */
+    fun standardize(sims: FloatArray): FloatArray? {
+        var count = 0
+        var sum = 0.0
+        for (value in sims) if (value.isFinite()) {
+            count++
+            sum += value
         }
-        val std = sqrt(varSum / validCount).toFloat().coerceAtLeast(STD_FLOOR)
-
+        if (count < MIN_VALID) return null
+        val mean = sum / count
+        var squares = 0.0
+        for (value in sims) if (value.isFinite()) {
+            val d = value - mean
+            squares += d * d
+        }
+        val std = sqrt(squares / count).toFloat().coerceAtLeast(STD_FLOOR)
         val meanF = mean.toFloat()
-        return FloatArray(n) { k ->
-            if (valid[k]) ((sims[k] - meanF) / std).coerceIn(-Z_CLIP, Z_CLIP) else Float.NaN
+        return FloatArray(sims.size) { i ->
+            if (sims[i].isFinite()) ((sims[i] - meanF) / std).coerceIn(-Z_CLIP, Z_CLIP) else Float.NaN
         }
     }
 

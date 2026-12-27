@@ -89,6 +89,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">先听几首歌，这里就会出现值得再听的内容。</string>
+    <string name="foryou_play_all">播放全部</string>
+    <string name="foryou_resume">继续播放</string>
     <string name="foryou_section_continue">还没听完</string>
     <string name="foryou_section_worth_revisiting">很久没听</string>
     <string name="foryou_section_worlds">你的混合歌单</string>
@@ -117,7 +119,7 @@
     </plurals>
 
     <string name="map_headline_worlds">%1$s聚成 %2$s。点按其中一个，听听里面有什么。</string>
-    <string name="map_headline_worlds_partial">%2$s里有 %1$d 首聚成 %3$s。点按其中一个，听听里面有什么。</string>
+    <string name="map_headline_worlds_partial">地图上共 %2$s · %3$s · 已分组 %1$d 首</string>
     <string name="map_headline_plays">地图区域内，一半的播放来自 %1$s，占区域内曲目的 %2$d\u0025。</string>
     <string name="map_headline_never_played">地图区域内的%2$s中，有 %1$d 首从未播放。“%3$s”有 %4$d\u0025 尚未播放。</string>
     <string name="map_headline_skips">你在“%1$s”里放弃得最多——%2$d\u0025 的播放都没听完。</string>
@@ -137,7 +139,8 @@
     <string name="map_empty_too_large">你的音乐库有 %1$s——比地图目前能显示的 %2$s 还多。</string>
 
     <string name="map_legend_selected">选中的区域</string>
-    <string name="map_legend_rest">音乐库的其余部分</string>
+    <string name="map_legend_rest">其他区域</string>
+    <string name="map_legend_outside">未分组</string>
     <string name="map_dot_outside_hint">最近的区域：%1$s</string>
     <string name="map_legend_never">从未播放</string>
     <string name="map_legend_played">至少播放过一次</string>
@@ -160,6 +163,11 @@
     <string name="cd_shuffle_smart">SMART 随机播放已开启。点按可切换。</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">按文本</string>
+    <string name="search_by_sound">按声音</string>
+    <string name="search_sound_placeholder">描述声音或氛围</string>
+    <string name="search_sound_hint">试试“轻柔的钢琴”或“恢弘的管弦乐”</string>
+    <string name="search_sound_unavailable">按声音搜索需要经 SMART 分析的歌曲。</string>
     <string name="search_placeholder">歌曲、歌手或歌词</string>
     <string name="cd_close_search">关闭搜索</string>
     <string name="cd_clear_query">清除搜索内容</string>

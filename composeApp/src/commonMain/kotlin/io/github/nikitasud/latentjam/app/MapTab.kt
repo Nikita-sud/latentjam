@@ -131,6 +131,8 @@ import io.github.nikitasud.latentjam.app.generated.resources.map_legend_always_s
 import io.github.nikitasud.latentjam.app.generated.resources.map_legend_never
 import io.github.nikitasud.latentjam.app.generated.resources.map_legend_never_skips
 import io.github.nikitasud.latentjam.app.generated.resources.map_legend_played
+import io.github.nikitasud.latentjam.app.generated.resources.cd_more_options
+import io.github.nikitasud.latentjam.app.generated.resources.map_legend_outside
 import io.github.nikitasud.latentjam.app.generated.resources.map_legend_rest
 import io.github.nikitasud.latentjam.app.generated.resources.map_legend_selected
 import io.github.nikitasud.latentjam.app.generated.resources.tab_map
@@ -341,17 +343,20 @@ fun MapTab(
     val rebuilding = state.rebuilding
     val reduceMotion = rememberReduceMotion()
 
-    // Which region a tap on a track outside every region pointed at, so the panel can say why a
-    // grey dot selected something. Cleared by every other way of choosing a region.
-    var outsideHintRegion by remember { mutableStateOf<Int?>(null) }
-
     val lenses = remember(page.listening) { MapLenses.availableLenses(page.listening) }
     var savedLens by rememberSaveable { mutableStateOf(MapLens.WORLDS.name) }
     val lens = MapLens.entries.firstOrNull { it.name == savedLens && it in lenses } ?: MapLens.WORLDS
     var savedRegion by rememberSaveable { mutableIntStateOf(largestRegion(page)) }
     var selectionAnchor by rememberSaveable { mutableStateOf<String?>(null) }
-    val selectedRegion = remember(page.dots, page.listening.regions, savedRegion, selectionAnchor) {
-        page.dots.firstOrNull { it.trackId.value == selectionAnchor && it.claimed }?.region
+    val focusedDot = remember(page, focusTrackId) {
+        focusTrackId?.let { id -> page.dots.firstOrNull { it.trackId == id } }
+    }
+    val outsideFocus = focusedDot?.takeIf {
+        !it.claimed && savedRegion == MapDot.NO_REGION && selectionAnchor == it.trackId.value
+    }
+    val selectedRegion = remember(page.dots, page.listening.regions, savedRegion, selectionAnchor, outsideFocus) {
+        if (outsideFocus != null) MapDot.NO_REGION
+        else page.dots.firstOrNull { it.trackId.value == selectionAnchor && it.claimed }?.region
             ?: savedRegion.takeIf { id -> page.listening.regions.any { it.region == id } }
             ?: largestRegion(page)
     }
@@ -359,22 +364,27 @@ fun MapTab(
         savedRegion = region
         selectionAnchor = page.dots.firstOrNull { it.region == region }?.trackId?.value
     }
-    // "Show on the Map" arrives as a track id; the dot answers where that track lives.
-    val focusedDot = remember(page, focusTrackId) {
-        focusTrackId?.let { id -> page.dots.firstOrNull { it.trackId == id } }
-    }
-    // Acted on once per request ([focusPending]): the Map is disposed when another tab is shown, and selecting the
-    // track's region again at every return threw away the region the listener had chosen since.
-    LaunchedEffect(focusedDot?.trackId, focusPending) {
-        val dot = focusedDot ?: return@LaunchedEffect
-        if (!focusPending) return@LaunchedEffect
-        onFocusApplied()
-        if (dot.claimed) selectRegion(dot.region)
-    }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
     var panY by rememberSaveable { mutableFloatStateOf(0f) }
+    val pageScrollState = rememberScrollState()
+    val sideScrollState = rememberScrollState()
+    // Consume only new requests. A saved zoom or scroll must never strand the requested song
+    // beyond the viewport. A track outside the groups must not activate a different playlist.
+    LaunchedEffect(focusedDot?.trackId, focusPending) {
+        val dot = focusedDot ?: return@LaunchedEffect
+        if (!focusPending) return@LaunchedEffect
+        val viewport = mapFocusViewport(dot, zoom)
+        zoom = viewport.zoom
+        panX = viewport.panX
+        panY = viewport.panY
+        savedRegion = dot.region
+        selectionAnchor = dot.trackId.value
+        pageScrollState.scrollTo(0)
+        sideScrollState.scrollTo(0)
+        onFocusApplied()
+    }
 
     // Outline colours disappear as tiny points. Use readable secondary ink in either theme;
     // the selected region keeps the current song's accent and a larger mark.
@@ -445,9 +455,13 @@ fun MapTab(
             padH = with(density) { 4.dp.toPx() },
         )
     }
-    val labelLayout = remember(labelAnchors) { MapLabelLayout(labelAnchors) }
+    val labelDensity = remember(page.dotIndex) { MapLabelDensity(page.dots) }
+    val labelLayout = remember(labelAnchors, focusedDot, labelDensity) {
+        MapLabelLayout(labelAnchors, focusedDot?.let { Offset(it.x, it.y) }, labelDensity)
+    }
     val mapDescription = stringResource(Res.string.tab_map)
-    val selectedRegionDescription = page.regionNames.getOrNull(selectedRegion).orEmpty()
+    val selectedRegionDescription = if (outsideFocus != null) stringResource(Res.string.map_legend_outside)
+        else page.regionNames.getOrNull(selectedRegion).orEmpty()
     // A Canvas otherwise collapses to one opaque, gesture-only accessibility node: TalkBack can
     // announce it, but cannot synthesize a tap at a particular dot. Expose the same finite set of
     // region choices as named custom actions, without adding a second visible control strip to an
@@ -460,22 +474,18 @@ fun MapTab(
     }
     val regionActions = remember(page.regionNames, page.listening.regions) {
         regionAccessibilityActions(page) { region ->
-            outsideHintRegion = null
             currentSelectRegion(region)
         }
     }
 
     // Saved in the pager's state holder; returning from tracks/settings keeps the chosen lens
     // and viewport. Pan is a fraction of the plot, so rotation preserves the viewed coordinates.
-    val pageScrollState = rememberScrollState()
-    val sideScrollState = rememberScrollState()
     val headlines = lenses.associateWith { headline(it, page) }
     val headlineStyle = MaterialTheme.typography.bodyMedium
         val dotVisuals = remember(page, lens, selectedRegion, density.density) {
             val paletteIndices = IntArray(page.dots.size)
             val radiiPx = FloatArray(page.dots.size)
-            // A small library should still read as a map. Dense libraries retain their existing
-            // point sizes and overlap characteristics; zoom continues to separate those points.
+            // Small libraries get larger marks. The dense overview scale is applied at draw time.
             val sizeScale = if (page.dots.size < 80) 1.45f else 1f
             page.dots.forEachIndexed { index, dot ->
                 val ink = MapLenses.ink(
@@ -614,28 +624,27 @@ fun MapTab(
                 // Only keyed on identity/lens, not on zoom or pan: those are read fresh from their
                 // MutableState at tap time regardless, and re-keying on them meant this detector
                 // was torn down and relaunched on every frame of an in-flight pinch or drag.
-                .pointerInput(page, lens, labelLayout) {
+                .pointerInput(page, lens, labelLayout, selectedRegion, focusedDot?.trackId) {
+                    fun labels() = labelLayout.placements(
+                        size.width.toFloat(), size.height.toFloat(),
+                        zoom, panX * size.width, panY * size.height, LABEL_EDGE_MARGIN_DP.toPx(),
+                    )
+                    fun hit(offset: Offset, placements: List<MapLabelPlacement>) = nearest(
+                        page.dots, offset, size.width, size.height, zoom, panX * size.width, panY * size.height,
+                        HIT_RADIUS_DP.toPx(), placements, lens, selectedRegion, focusedDot?.trackId,
+                    )
                     detectTapGestures(
                         onTap = { offset ->
-                            val labelRegion = labelLayout.placements(
-                                size.width.toFloat(), size.height.toFloat(),
-                                zoom, panX * size.width, panY * size.height, LABEL_EDGE_MARGIN_DP.toPx(),
-                            ).firstOrNull { it.bounds.contains(offset) }?.region
-                            val tappedDot = if (labelRegion == null) nearest(
-                                page.dots, offset, size.width, size.height, zoom, panX * size.width, panY * size.height,
-                                HIT_RADIUS_DP.toPx(),
-                            ) else null
-                            val dotRegion = tappedDot?.let { dot ->
-                                if (dot.claimed) dot.region else nearestRegionTo(dot, page.centroids)
+                            val placements = labels()
+                            val label = placements.firstOrNull { it.bounds.contains(offset) }
+                            if (label != null) currentSelectRegion(label.region)
+                            else hit(offset, placements)?.let { dot ->
+                                if (dot.claimed) currentSelectRegion(dot.region)
+                                else currentOpenTrack(dot.trackId)
                             }
-                            outsideHintRegion = dotRegion?.takeIf { tappedDot?.claimed == false }
-                            (labelRegion ?: dotRegion)?.let { currentSelectRegion(it) }
                         },
                         onLongPress = { offset ->
-                            nearest(
-                                page.dots, offset, size.width, size.height, zoom, panX * size.width, panY * size.height,
-                                HIT_RADIUS_DP.toPx(),
-                            )?.let { currentOpenTrack(it.trackId) }
+                            hit(offset, labels())?.let { currentOpenTrack(it.trackId) }
                         },
                     )
                 },
@@ -645,11 +654,16 @@ fun MapTab(
             val frameZoom = zoom
             val framePanX = panX * size.width
             val framePanY = panY * size.height
-            for (index in dotIndex.visibleIndices(
-                size.width, size.height, frameZoom, framePanX, framePanY, dotVisuals.maxRadiusPx,
-            )) {
+            val drawScale = mapOverviewScale(page.dots.size, frameZoom)
+            val visible = dotIndex.visibleIndices(
+                size.width, size.height, frameZoom, framePanX, framePanY, dotVisuals.maxRadiusPx * drawScale,
+            )
+            val outsideStroke = Stroke(0.9.dp.toPx() * drawScale)
+            // Keep selected dots legible in dense groups. Reuse the same clipped index, no per-frame sorting.
+            for (layer in 0..2) for (index in visible) {
                 val dot = page.dots[index]
-                val radius = dotVisuals.radiiPx[index]
+                if (MapLenses.layer(lens, dot, selectedRegion) != layer) continue
+                val radius = dotVisuals.radiiPx[index] * drawScale
                 val centre = screenPosition(dot, size.width, size.height, frameZoom, framePanX, framePanY)
                 // At 6x zoom most of the map is outside the viewport. Canvas clips those circles
                 // eventually, but issuing thousands of invisible draw calls still costs a frame.
@@ -659,18 +673,14 @@ fun MapTab(
                 ) {
                     continue
                 }
+                if (!dot.claimed) {
+                    drawCircle(neutral, radius - outsideStroke.width / 2f, centre, style = outsideStroke)
+                    continue
+                }
                 drawCircle(
                     color = dotPalette[dotVisuals.paletteIndices[index]],
-                    // MapLenses supplies unitless dp magnitudes (same contract as HIT_RADIUS_DP), so
-                    // this DrawScope -- itself a Density -- converts to px, exactly as the
-                    // pointerInput block above does for the hit radius. Screen-constant, not scaled
-                    // by zoom: dot spacing (screenPosition, below) already scales with zoom, so a
-                    // radius that scaled too would keep every dot's share of the canvas fixed at any
-                    // zoom level -- a pure magnification that never reduces overlap, contradicting
-                    // spec section 6's reason pinch-zoom is required at all ("~33% of dots overlap
-                    // another dot" at rest). Holding the mark size constant on screen is the usual
-                    // convention for a zoomable scatter, and it is what actually lets zooming in
-                    // separate two dots that started on top of each other.
+                    // Only the first octave of dense maps changes mark size. Further zoom
+                    // separates points without magnifying them or shrinking their touch targets.
                     radius = radius,
                     center = centre,
                 )
@@ -699,6 +709,12 @@ fun MapTab(
                     measuredMacroLabels[-1 - label.labelId]
                 } else {
                     measuredCentroidLabels.getValue(label.labelId)
+                }
+                label.leader?.let { anchor ->
+                    drawLine(
+                        color = (if (selected) accent else neutral).copy(alpha = 0.65f),
+                        start = anchor, end = bounds.center, strokeWidth = 1.dp.toPx(),
+                    )
                 }
                 drawRoundRect(
                     color = labelSurface,
@@ -766,7 +782,7 @@ fun MapTab(
                         },
                     ) {
                         Text(
-                            text = page.regionNames.getOrElse(selectedRegion) { "" },
+                            text = selectedRegionDescription,
                             style = MaterialTheme.typography.titleMedium.metadata(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -787,7 +803,6 @@ fun MapTab(
                                     candidate.trackCount, candidate.trackCount),
                                 selected = candidate.region == selectedRegion,
                                 onClick = {
-                                    outsideHintRegion = null
                                     selectRegion(candidate.region)
                                     regionMenuOpen = false
                                 },
@@ -796,16 +811,18 @@ fun MapTab(
                     }
                 }
             }
-            if (outsideHintRegion == selectedRegion) {
-                Text(
-                    text = stringResource(
-                        Res.string.map_dot_outside_hint,
-                        bidiWrap(page.regionNames.getOrElse(selectedRegion) { "" }),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+            if (outsideFocus != null) {
+                nearestRegionTo(outsideFocus, centroids)?.let { nearby ->
+                    Text(
+                        stringResource(Res.string.map_dot_outside_hint, bidiWrap(page.regionNames.getOrElse(nearby) { "" })),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { currentOpenTrack(outsideFocus.trackId) }) {
+                    Text(stringResource(Res.string.cd_more_options))
+                }
+                return@Column
             }
             if (region != null) {
                 Text(
@@ -927,14 +944,20 @@ fun MapTab(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        page.regionNames.getOrElse(selectedRegion) { "" },
+                        selectedRegionDescription,
                         style = MaterialTheme.typography.titleMedium.metadata(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { fullscreen = false; onOpenRegion(selectedRegion) }) {
-                        Text(stringResource(Res.string.foryou_world_open))
+                    if (outsideFocus != null) {
+                        TextButton(onClick = { currentOpenTrack(outsideFocus.trackId) }) {
+                            Text(stringResource(Res.string.cd_more_options))
+                        }
+                    } else {
+                        TextButton(onClick = { fullscreen = false; onOpenRegion(selectedRegion) }) {
+                            Text(stringResource(Res.string.foryou_world_open))
+                        }
                     }
                 }
             }
@@ -1024,11 +1047,7 @@ private fun MapLegendRow(
         when (legend) {
             MapLegend.REGION_SELECTION -> {
                 LegendKey(accent, stringResource(Res.string.map_legend_selected))
-                // The neutral key is a real part of the library, and how large a part it is is the
-                // question this map raises first. The count rides along with the localized label
-                // rather than needing a sentence of its own in nineteen catalogs.
-                val rest = stringResource(Res.string.map_legend_rest)
-                LegendKey(neutral, if (outsideRegions > 0) "$rest · $outsideRegions" else rest)
+                LegendKey(neutral, stringResource(Res.string.map_legend_rest))
             }
             MapLegend.NEVER_PLAYED_KEY -> {
                 LegendKey(accent, stringResource(Res.string.map_legend_never))
@@ -1049,6 +1068,14 @@ private fun MapLegendRow(
                     for (step in warmRamp) Swatch(step)
                 }
                 LegendLabel(stringResource(Res.string.map_legend_always_skips))
+            }
+        }
+        if (outsideRegions > 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.size(10.dp)) {
+                    drawCircle(neutral, 4.dp.toPx(), style = Stroke(1.5.dp.toPx()))
+                }
+                LegendLabel(stringResource(Res.string.map_legend_outside) + " · " + outsideRegions)
             }
         }
     }
@@ -1077,17 +1104,7 @@ private fun LegendLabel(text: String) {
     )
 }
 
-/**
- * The region an unclaimed dot sits closest to, for selection only.
- *
- * Roughly a tenth of a real library is outside every region — trimmed by confidence or by a name
- * its tracks do not support — and those dots are drawn deliberately. A dot that ignores a tap
- * reads as a rendering bug, so a tap on one selects the region it is nearest to on the picture the
- * listener is looking at. Membership is untouched: [MapPage.dots], the region counts, "Play
- * region" and every SMART mix still see the track as outside that region.
- *
- * Pure and Compose-free (it only reads [MapDot] and [Offset] arithmetic), so `MapTabTest` covers it.
- */
+/** Nearest label centre in normalized map space. A hint only, never a change to membership or play actions. */
 internal fun nearestRegionTo(dot: MapDot, centroids: List<Pair<Int, Offset>>): Int? =
     centroids.minByOrNull { (_, offset) ->
         val dx = dot.x - offset.x
@@ -1111,19 +1128,37 @@ internal fun largestRegionCentroids(page: MapPage, limit: Int): List<Pair<Int, O
         .entries
         .sortedByDescending { it.value.size }
         .take(limit)
-        .map { (region, members) ->
-            region to Offset(x = median(members.map { it.x }), y = median(members.map { it.y }))
-        }
+        .map { (region, members) -> region to mapRegionAnchor(members) }
 
 /**
- * Middle coordinate of one axis, averaging the two middle values of an even count.
+ * Place the label over a populated part of its own region. A coordinate median can land in
+ * another island between two lobes. Score members by local support, softly preferring the
+ * middle to a remote tight pocket. Both radii are in normalized map coordinates.
  *
- * A label is meant to sit where its region actually is. The mean is dragged toward a tail — a
- * region drawn as two lobes plus a handful of stragglers puts its name in the empty space between
- * them — while the median keeps it inside the bulk of the members. Measured on a real 1104-track
- * library and the layout the device had stored: the nearest label belonged to the dot's own region
- * for 72.8% of dots with mean centres and 79.5% with medians.
+ * Limit the number of reference points per member on a large library. The page cache keeps
+ * this pass out of draws and listening updates. Stable order makes a rescan reproducible.
  */
+internal fun mapRegionAnchor(members: List<MapDot>): Offset {
+    require(members.isNotEmpty())
+    val middle = Offset(median(members.map { it.x }), median(members.map { it.y }))
+    if (members.size < 3) return middle
+    val sorted = members.sortedBy { it.trackId.value }
+    val sample = if (sorted.size <= 192) sorted else List(192) { sorted[it * sorted.size / 192] }
+    val point = sorted.maxBy { candidate ->
+        var support = 0.0
+        for (neighbour in sample) {
+            val x = (candidate.x - neighbour.x).toDouble()
+            val y = (candidate.y - neighbour.y).toDouble()
+            support += 1.0 / (1.0 + (x * x + y * y) / (0.04 * 0.04))
+        }
+        val dx = (candidate.x - middle.x).toDouble()
+        val dy = (candidate.y - middle.y).toDouble()
+        support / (1.0 + (dx * dx + dy * dy) / (0.15 * 0.15))
+    }
+    return Offset(point.x, point.y)
+}
+
+/** Middle coordinate of one axis, averaging the two middle values of an even count. */
 private fun median(values: List<Float>): Float {
     if (values.isEmpty()) return 0f
     val sorted = values.sorted()
@@ -1493,6 +1528,8 @@ internal data class MapLabelPlacement(
     val region: Int,
     val bounds: Rect,
     val labelId: Int = region,
+    val leader: Offset? = null,
+    val target: Offset = bounds.center,
 )
 
 /**
@@ -1501,7 +1538,11 @@ internal data class MapLabelPlacement(
  * frames. Anchors include label size and selection order; changing either creates a new cache.
  * This is a UI-thread cache, like [MapDotIndex], not Compose state that could invalidate drawing.
  */
-internal class MapLabelLayout(private val anchors: List<MapLabelAnchor>) {
+internal class MapLabelLayout(
+    private val anchors: List<MapLabelAnchor>,
+    private val spotlight: Offset? = null,
+    private val density: MapLabelDensity? = null,
+) {
     private var cachedWidth = Float.NaN
     private var cachedHeight = Float.NaN
     private var cachedZoom = Float.NaN
@@ -1521,7 +1562,11 @@ internal class MapLabelLayout(private val anchors: List<MapLabelAnchor>) {
         if (width == cachedWidth && height == cachedHeight && zoom == cachedZoom &&
             panX == cachedPanX && panY == cachedPanY && marginPx == cachedMargin
         ) return cachedPlacements
-        val result = mapLabelPlacements(anchors, width, height, zoom, panX, panY, marginPx)
+        val original = mapLabelPlacements(anchors, width, height, zoom, panX, panY, marginPx, spotlight)
+        val result = density?.sideStep(
+            original, width, height, zoom, panX, panY, marginPx,
+            spotlight?.let { screenPoint(it.x, it.y, width, height, zoom, panX, panY) },
+        ) ?: original
         cachedWidth = width
         cachedHeight = height
         cachedZoom = zoom
@@ -1546,7 +1591,9 @@ internal fun mapLabelPlacements(
     panX: Float,
     panY: Float,
     marginPx: Float,
+    spotlight: Offset? = null,
 ): List<MapLabelPlacement> {
+    val focus = spotlight?.let { screenPoint(it.x, it.y, width, height, zoom, panX, panY) }
     val placements = ArrayList<MapLabelPlacement>(anchors.size)
     for (anchor in anchors) {
         if (zoom < anchor.minZoom || zoom >= anchor.maxZoom) continue
@@ -1554,9 +1601,21 @@ internal fun mapLabelPlacements(
             anchor.centre, anchor.width, anchor.height, width, height,
             zoom, panX, panY, marginPx,
         ) ?: continue
-        val bounds = Rect(topLeft, Size(anchor.width, anchor.height))
+        var bounds = Rect(topLeft, Size(anchor.width, anchor.height))
+        // Keep the spotlight ring clear even at the centre of the selected region.
+        if (focus != null && bounds.inflate(marginPx * 2f).contains(focus)) {
+            val above = focus.y - marginPx * 2f - anchor.height
+            val below = focus.y + marginPx * 2f
+            val y = when {
+                above >= marginPx -> above
+                below + anchor.height <= height - marginPx -> below
+                else -> continue
+            }
+            bounds = Rect(Offset(topLeft.x, y), Size(anchor.width, anchor.height))
+        }
         if (placements.none { it.bounds.inflate(marginPx).overlaps(bounds) }) {
-            placements += MapLabelPlacement(anchor.region, bounds, anchor.labelId)
+            val target = screenPoint(anchor.centre.x, anchor.centre.y, width, height, zoom, panX, panY)
+            placements += MapLabelPlacement(anchor.region, bounds, anchor.labelId, target = target)
         }
     }
     return placements
@@ -1677,17 +1736,29 @@ internal fun nearest(
     panX: Float,
     panY: Float,
     hitRadiusPx: Float,
+    labels: List<MapLabelPlacement> = emptyList(),
+    lens: MapLens = MapLens.WORLDS,
+    selected: Int = MapDot.NO_REGION,
+    focus: TrackId? = null,
 ): MapDot? {
+    if (labels.any { it.bounds.contains(tap) }) return null
     var best: MapDot? = null
+    var bestLayer = -1
     var bestDistance = Float.MAX_VALUE
     for (dot in dots) {
         val position = screenPosition(dot, width.toFloat(), height.toFloat(), zoom, panX, panY)
         val dx = position.x - tap.x
         val dy = position.y - tap.y
         val distance = dx * dx + dy * dy
-        if (distance < bestDistance) {
+        if (distance > bestDistance || distance >= hitRadiusPx * hitRadiusPx ||
+            position.x !in 0f..width.toFloat() || position.y !in 0f..height.toFloat() ||
+            labels.any { it.bounds.contains(position) }
+        ) continue
+        val layer = if (dot.trackId == focus) 3 else MapLenses.layer(lens, dot, selected)
+        if (distance < bestDistance || (distance == bestDistance && layer >= bestLayer)) {
             bestDistance = distance
             best = dot
+            bestLayer = layer
         }
     }
     return best.takeIf { bestDistance < hitRadiusPx * hitRadiusPx }

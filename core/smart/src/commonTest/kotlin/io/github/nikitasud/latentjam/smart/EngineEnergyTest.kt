@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /** PLAN_AUDIO_ON §8.8: e = semantic head [6] − [5] on the stored vector, cached per track, persisted, invalidated. */
@@ -26,15 +28,89 @@ class EngineEnergyTest {
     private val near = TrackDescriptor(id = TrackId("near"), audioUri = "test://near")
     private val far = TrackDescriptor(id = TrackId("far"), audioUri = "test://far")
 
-    private fun engine(backend: EmbeddingBackend, store: IndexStore, energyStore: IndexStore) = DefaultSimilarityEngine(
+    private fun engine(
+        backend: EmbeddingBackend,
+        store: IndexStore,
+        energyStore: IndexStore,
+        modelVersion: String = "test-model",
+    ) = DefaultSimilarityEngine(
         inferenceDispatcher = Dispatchers.Default.limitedParallelism(1, "energy-inference"),
         backend = backend,
         index = InMemoryVectorIndex(dim = 3),
         store = store,
-        config = SmartEngineConfig(embeddingDim = 3, modelVersion = "test-model"),
+        config = SmartEngineConfig(embeddingDim = 3, modelVersion = modelVersion),
         dispatcher = Dispatchers.Default.limitedParallelism(1, "energy-engine"),
         energyStore = energyStore,
     )
+
+    @Test
+    fun previousReleaseAndSameWidthPreviewSurviveUpgradeUntilExplicitResetAcrossRestarts() = runTest {
+        val files = mutableMapOf<String, FakeIndexStore>()
+        fun store(name: String) = VersionedIndexStore(name) { files.getOrPut(it) { FakeIndexStore() } }
+        fun audio() = store("smart_index")
+        fun energy() = store("smart_energy")
+        val old = "mnv4-960-clean-a0-fma-v1-p50q4aq"
+        val oldEnergy = "semantic-energy-v1-$old"
+        val ptq = "s384-c62500-b32-v1"
+        val ptqEnergy = "semantic-27-s384c-b32-effects-pilot-v1-$ptq"
+        val currentEnergy = AUDIO_ENERGY_VERSION
+        assertEquals("$SEMANTIC_MODEL_VERSION-$AUDIO_MODEL_VERSION", currentEnergy)
+        val unrelated = "unrelated-encoder"
+        audio().save(old, mapOf(seed.id to FloatArray(960) { 1f }))
+        energy().save(oldEnergy, mapOf(seed.id to floatArrayOf(1f)))
+        audio().save(ptq, mapOf(seed.id to FloatArray(384) { 0.5f }))
+        energy().save(ptqEnergy, mapOf(seed.id to floatArrayOf(-1f)))
+        assertNull(audio().load(AUDIO_MODEL_VERSION))
+        assertNull(energy().load(currentEnergy))
+        audio().save(unrelated, mapOf(seed.id to floatArrayOf(1f)))
+        energy().save("semantic-energy-v1-$unrelated", mapOf(seed.id to floatArrayOf(1f)))
+
+        val backend = HeadBackend().also { it.fake.vectors[seed.id] = floatArrayOf(1f, 0f, 0f) }
+        val upgraded = engine(backend, audio(), energy(), AUDIO_MODEL_VERSION)
+        upgraded.initialize().getOrThrow()
+        assertEquals(0 to 0, upgraded.energyCoverage())
+        upgraded.indexLibrary(listOf(seed))
+        assertEquals(1, upgraded.ensureEnergies())
+        assertNotNull(audio().load(old))
+        assertNotNull(energy().load(oldEnergy))
+        assertEquals(384, audio().load(ptq)?.get(seed.id)?.size)
+        assertEquals(-1f, energy().load(ptqEnergy)?.get(seed.id)?.single())
+        assertNotNull(audio().load(AUDIO_MODEL_VERSION))
+        assertNotNull(energy().load(currentEnergy))
+
+        val restarted = engine(backend, audio(), energy(), AUDIO_MODEL_VERSION)
+        restarted.initialize().getOrThrow()
+        assertEquals(1 to 1, restarted.energyCoverage())
+        restarted.clearAnalysis()
+        assertEquals(0 to 0, restarted.energyCoverage())
+        assertNull(audio().load(AUDIO_MODEL_VERSION))
+        assertNull(audio().load(old))
+        assertNull(energy().load(currentEnergy))
+        assertNull(energy().load(oldEnergy))
+        assertNull(audio().load(ptq))
+        assertNull(energy().load(ptqEnergy))
+        assertNotNull(audio().load(unrelated))
+        assertNotNull(energy().load("semantic-energy-v1-$unrelated"))
+    }
+
+    @Test
+    fun failedEnergyResetKeepsTheActiveSnapshotAndCanBeRetried() = runTest {
+        val store = FakeIndexStore()
+        val energy = FakeIndexStore()
+        val backend = scoredLibrary(store, energy)
+        val active = engine(backend, store, energy)
+        active.initialize().getOrThrow()
+        energy.clearFailuresRemaining = 1
+        energy.failClearAfterDeletion = true
+        assertFailsWith<IllegalStateException> { active.clearAnalysis() }
+        assertEquals(3 to 3, active.energyCoverage())
+        val recovered = engine(backend, store, energy)
+        recovered.initialize().getOrThrow()
+        assertEquals(3 to 3, recovered.energyCoverage())
+        recovered.clearAnalysis()
+        assertEquals(0, energy.snapshots.size)
+        assertEquals(0, store.snapshots.size)
+    }
 
     @Test
     fun energyIsComputedOncePersistedAndDroppedWithItsVector() = runTest {

@@ -118,7 +118,7 @@ public class PersonalModel internal constructor(
     private val outEffective: FloatArray,
     private val inWeight: FloatArray,
     private val totalWeight: Float,
-    private val earlySkips: FloatArray,
+    private val skipPenalties: FloatArray,
     /** Per song: the decayed strength of the sessions the listener repeated it or went back to it in, and their count. */
     private val affinityStrength: FloatArray,
     private val affinitySessions: ByteArray,
@@ -310,14 +310,14 @@ public class PersonalModel internal constructor(
     /** D1: ≥ 3 own sessions and the lift filter, so a strong habit may relieve its recency penalty. */
     public fun strong(a: Int, b: Int): Boolean = sessions(a, b) >= D1_SESSIONS && lift(a, b) >= LIFT_FILTER
 
-    /** E7 in δ units: 0.1 per decayed early skip of the song, at most 0.5. */
-    public fun skipPenalty(song: Int): Float = if (song < 0) 0f else min(E7_CAP, E7 * earlySkips[song])
+    /** E7 and the most recent SMART dismissal share one cap, in δ units. */
+    public fun skipPenalty(song: Int): Float = if (song < 0) 0f else skipPenalties[song]
 
     /** Bytes the packed arrays retain (the store budget). */
     public fun retainedBytes(): Long =
         8L * trackHashes.size +
             4L * (trackSong.size + trackArtistStart.size + trackArtistList.size + edgeStart.size + edgeTo.size +
-                outWeight.size + outEffective.size + inWeight.size + earlySkips.size + artistStart.size + artistTo.size) +
+                outWeight.size + outEffective.size + inWeight.size + skipPenalties.size + artistStart.size + artistTo.size) +
             edgeChosenSessions.size + edgeShownSessions.size + 2L * (edgeShownJar.size + edgeShownWeight.size) +
             4L * (shownOutWeight.size + shownOutEffective.size + shownInWeight.size + extraFrom.size + extraTo.size) +
             extraSessions.size + extraRejections.size + 2L * (extraJar.size + extraWeight.size) +
@@ -428,6 +428,8 @@ public class PersonalModel internal constructor(
 }
 
 private const val DAY_MS_CONST: Long = 86_400_000L
+private const val SMART_DISMISSAL_WINDOW_MS = 30L * DAY_MS_CONST
+private const val SMART_DISMISSAL_PENALTY = 0.25f
 
 /**
  * One of [PersonalModel.strongLinks]: song [from] → song [to] with its distinct [sessions] and jar. [smartPlaced]: the
@@ -568,6 +570,7 @@ private class PersonalBuilder(
         }
         val songs = hashes.size
         val skips = FloatArray(songs)
+        val recentDismissal = BooleanArray(songs)
         val affinity = LinkedHashMap<Int, LinkedHashMap<Long, Double>>()
         fun liked(song: Int, session: Long, value: Double) {
             val held = affinity.getOrPut(song) { LinkedHashMap() }
@@ -616,8 +619,18 @@ private class PersonalBuilder(
                 val w = decay(l.startedAtMs, affinityRef)
                 val a = anchor
                 val follows = a != null && l.startedAtMs - anchorEnd <= PersonalModel.TRANSITION_GAP_MS && song(a) != song(l)
+                if (l.skipped && heard < PersonalModel.ACCIDENTAL_SKIP_MS) continue
+                // Walk oldest first. Only a SMART auto-start can set this flag. An accepted
+                // suggestion or a later manual choice clears it without erasing E7 evidence.
+                if (!clockPass && ref - l.startedAtMs in 0L..SMART_DISMISSAL_WINDOW_MS) {
+                    when {
+                        l.start == PersonalStart.AUTO && l.smartSourced && !l.forYou ->
+                            recentDismissal[song(l)] = l.skipped
+                        !l.skipped && (l.start == PersonalStart.PICK || l.start == PersonalStart.QUEUED) ->
+                            recentDismissal[song(l)] = false
+                    }
+                }
                 if (l.skipped) {
-                    if (heard < PersonalModel.ACCIDENTAL_SKIP_MS) continue
                     if (!clockPass) {
                         skips[song(l)] += w.toFloat()
                         // E4: the first skip after the anchor is the run's one rejection, from any source.
@@ -734,6 +747,11 @@ private class PersonalBuilder(
         for ((song, sessions) in affinity) {
             affinityStrength[song] = sessions.values.sum().toFloat()
             affinitySessions[song] = sessions.size.coerceAtMost(255).toByte()
+        }
+        // Reuse the packed skip array. The per-song flags are needed only while building.
+        for (song in skips.indices) {
+            val extra = if (recentDismissal[song]) SMART_DISMISSAL_PENALTY else 0f
+            skips[song] = min(PersonalModel.E7_CAP, PersonalModel.E7 * skips[song] + extra)
         }
         return pack(songs, skips, affinityStrength, affinitySessions, isEmpty = known.isEmpty())
     }
@@ -870,7 +888,7 @@ private class PersonalBuilder(
         return p.weightOwn + cap * p.weightSmart
     }
 
-    private fun pack(songs: Int, skips: FloatArray, affinityStrength: FloatArray, affinitySessions: ByteArray, isEmpty: Boolean): PersonalModel {
+    private fun pack(songs: Int, skipPenalties: FloatArray, affinityStrength: FloatArray, affinitySessions: ByteArray, isEmpty: Boolean): PersonalModel {
         val out = FloatArray(songs)
         val squares = DoubleArray(songs)
         val inbound = FloatArray(songs)
@@ -985,7 +1003,7 @@ private class PersonalBuilder(
             outEffective = effective,
             inWeight = inbound,
             totalWeight = total.toFloat(),
-            earlySkips = skips,
+            skipPenalties = skipPenalties,
             affinityStrength = affinityStrength,
             affinitySessions = affinitySessions,
             artistStart = artistStart,

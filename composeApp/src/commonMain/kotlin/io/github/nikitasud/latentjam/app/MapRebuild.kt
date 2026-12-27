@@ -252,14 +252,14 @@ internal object MapRebuild {
         val layoutStore = AppGraph.layoutStore
         val built = withContext(AppGraph.mapLayoutDispatcher) {
             mapWorkGate.withLock {
-                val streamedBytes = MapMemoryBudget.projectionStreamedBytes(coverage.size, 1344, LibraryLayout.experimentalBackend)
+                val streamedBytes = MapMemoryBudget.projectionStreamedBytes(coverage.size, coverage.dim, LibraryLayout.experimentalBackend)
                 val workBudget = mapWorkBytes(streamedBytes)
                 if (workBudget < streamedBytes) return@withLock null
-                val rows = engine.libraryMixRows(ids) ?: return@withLock null
+                val rows = engine.libraryLayoutRows(ids) ?: return@withLock null
                 if (rows.trackIds != coverage.trackIds || rows.source != coverage.source) return@withLock null
                 val previous = layoutStore.loadMapLayoutOrEmpty().positions
                 val result = LibraryLayoutRefresh.build(
-                    rows, previous, MapRefreshFlag.inputVersion(rows.source, rows.dim), isActive, workBudget,
+                    rows, previous, MapRefreshFlag.layoutInputVersion(rows.source, rows.dim), isActive, workBudget,
                 ) ?: return@withLock null
                 if (!isActive()) throw CancellationException("Map rebuild cancelled")
                 // The old map stays until both files are written: layout first, then the state it describes.

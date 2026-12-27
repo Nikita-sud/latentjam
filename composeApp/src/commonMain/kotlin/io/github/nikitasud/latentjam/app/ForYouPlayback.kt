@@ -77,7 +77,7 @@ internal suspend fun playFromForYou(
     // before play() left a tap silent for seconds and could let a late For You start override
     // something the listener picked elsewhere in the meantime.
     playback.play(tracks, index)
-    if (!continuation()) return
+    if (!continuation() || playback.state.value.shuffleMode == ShuffleMode.SMART) return
     val seed = tracks.last()
     val planned = runCatching { plan(seed) }.getOrElse { failure ->
         // A continuation is a courtesy: if SMART cannot plan, the row still plays as itself.
@@ -94,7 +94,7 @@ internal suspend fun playFromForYou(
     if (now.queue.size != tracks.size || now.queue.any { it.id !in rowIds }) return
     // Repeat all loops the queue: the row is what was asked for, not the row plus twenty SMART
     // picks. Read here, at the last moment, since the planner may have taken seconds.
-    if (now.repeatMode == RepeatMode.ALL) return
+    if (now.repeatMode == RepeatMode.ALL || now.shuffleMode == ShuffleMode.SMART) return
     if (!continuation()) return
     val byId = library.associateBy { it.id }
     val tail = planned.filter { it !in rowIds }.mapNotNull(byId::get)
@@ -111,8 +111,8 @@ internal suspend fun playLibraryFrom(playback: PlaybackController, track: TrackD
 }
 
 /**
- * A start that plans its queue before it plays: the For You hero card, "SMART from here" on a Map region and on a
- * mix. Plans from [seed] and starts [seed] with the plan after it.
+ * The For You hero card and "SMART from here" on a Map region or a mix. In SMART playback the controller
+ * starts [seed] and plans its own continuation. OFF and ON need an explicit plan from [seed].
  *
  * [beforePlay] runs right before the start (the queue's source, the pick surface). [songs] resolves the planned ids,
  * asked once the plan is ready. With [smart] false (SMART switched off; asked again once the plan is ready, since
@@ -130,21 +130,37 @@ internal suspend fun playPlannedFrom(
     smart: () -> Boolean = { true },
     withoutSmart: suspend () -> Unit = {},
     beforePlay: () -> Unit = {},
-    plan: suspend () -> List<TrackId>,
+    library: suspend () -> List<TrackDescriptor> = { songs().values.toList() },
+    plan: suspend (List<TrackDescriptor>) -> List<TrackId>,
 ): Boolean {
     val watch = LaterStartWatch(playback)
-    val queue = if (!smart()) emptyList() else plan()
-    // Planning takes seconds. What the listener started meanwhile is the newer wish: a planned start
-    // that arrived after it replaced the song they had just picked.
+    // Both resolving exclusions and planning can suspend. Check the tap and mode after each.
+    val eligible = if (smart()) library() else emptyList()
+    currentCoroutineContext().ensureActive()
+    if (!isCurrent() || watch.startedSince()) return false
+    val queue = if (smart() && playback.state.value.shuffleMode != ShuffleMode.SMART) plan(eligible) else emptyList()
+    currentCoroutineContext().ensureActive()
     if (!isCurrent() || watch.startedSince()) return false
     beforePlay()
+    val pick = PersonalSignals.pickCount
     if (!smart()) {
         withoutSmart()
+    } else if (playback.state.value.shuffleMode == ShuffleMode.SMART) {
+        // Both players keep the input as the source order when leaving SMART. Pass the whole
+        // eligible library, even if the explicitly selected seed itself is excluded from suggestions.
+        val index = eligible.indexOfFirst { it.id == seed.id }
+        if (index >= 0) playback.play(eligible, index) else playback.play(listOf(seed) + eligible, 0)
     } else {
         val byId = songs()
         playback.play(listOf(seed) + queue.mapNotNull(byId::get), 0, smartPlanPositions(queue))
     }
-    resumeAtMs?.let { playback.seekTo(it) }
+    if (resumeAtMs != null) {
+        // Loading can lose to a later tap, or the player can fall back to another playable track.
+        val now = playback.state.value
+        val current = now.track ?: now.queue.getOrNull(now.queueIndex)
+        if (!isCurrent() || PersonalSignals.pickCount != pick || current?.id != seed.id) return false
+        playback.seekTo(resumeAtMs)
+    }
     return true
 }
 
@@ -172,7 +188,7 @@ internal class LaterStartWatch(private val playback: PlaybackController) {
 }
 
 /**
- * [playPlannedFrom] with SMART's own planner over [library] (SMART's eligible tracks, asked for only when it plans),
+ * [playPlannedFrom] with SMART's own planner over [library] (SMART's eligible tracks),
  * the queue's [source] and the pick's [surface].
  */
 internal suspend fun playSmartFrom(
@@ -196,7 +212,8 @@ internal suspend fun playSmartFrom(
         AppGraph.queueSource.value = source
         PersonalSignals.pick(surface)
     },
-) { engine.smartQueue(seed, library(), queueLength, smartHistoryFor(history, seed), companionGroups) }
+    library = library,
+) { eligible -> engine.smartQueue(seed, eligible, queueLength, smartHistoryFor(history, seed), companionGroups) }
 
 /**
  * The For You hero card: the personal signal picked the seed, SMART decides what follows it. With SMART switched off

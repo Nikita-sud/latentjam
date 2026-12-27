@@ -4,15 +4,15 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import kotlin.math.sqrt
 
 /**
- * Pure tensor-packing helpers for the semantics-aware scorer (`predictor_scorer_n100.onnx`,
- * `scoring-semtext-v1`).
+ * Optional research-only scorer inputs, built from separate audio and text blocks.
+ * Historical 1344-wide exports are incompatible. The player ships no scorer graph.
  *
- * The scorer's interface is 1344-wide on both inputs:
- * - `state[1, 1344]` = `[960-d encoder state ⊕ unit-normalized session-text-centroid 384]`
- * - `candidates[1, 100, 1344]` = `[960-d raw (L2-normalized) audio ⊕ unit-normalized 384-d
+ * - `state[1, 768]` = `[384-d encoder state ⊕ unit-normalized session-text-centroid 384]`
+ * - `candidates[1, 100, 768]` = `[384-d raw (L2-normalized) audio ⊕ unit-normalized 384-d
  *   text]`, with the 384 text block ZERO-FILLED wherever the track has no current text vector.
  *
  * The model was trained with text-dropout, so an all-zero text side (no text vectors present, or a
@@ -22,7 +22,7 @@ import kotlin.math.sqrt
  */
 public object ScorerPacking {
     /** Audio half-width — the raw predictor embedding dim ([PredictorRuntime.EMBEDDING_DIM]). */
-    public const val AUDIO_DIM: Int = 960
+    public const val AUDIO_DIM: Int = AUDIO_EMBEDDING_DIM
 
     /** Text half-width — the metadata-text dim ([SmartSnapshot.TEXT_DIM]). */
     public const val TEXT_DIM: Int = 384
@@ -132,7 +132,7 @@ public object ScorerPacking {
     }
 
     /**
-     * Concatenate a 960-d encoder [state] with a 384-d [centroid] into the 1344-d scorer state
+     * Concatenate a 384-d encoder [state] with a 384-d [centroid] into the 768-d scorer state
      * tensor. [centroid] is expected already unit-normalized (see [textCentroid]).
      */
     public fun packState(state: FloatArray, centroid: FloatArray): FloatArray {

@@ -106,6 +106,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Play a few tracks and this page will fill up with things worth returning to.</string>
+    <string name="foryou_play_all">Play all</string>
+    <string name="foryou_resume">Resume</string>
     <string name="foryou_section_continue">Still unfinished</string>
     <string name="foryou_section_worth_revisiting">Haven’t heard in a while</string>
     <string name="foryou_section_worlds">Your mixes</string>
@@ -156,7 +158,7 @@
          against. Used only when the map draws tracks that no region claimed,
          so a library whose regions cover everything keeps the shorter
          map_headline_worlds sentence instead. -->
-    <string name="map_headline_worlds_partial">%1$d of %2$s across %3$s. Tap one to hear what’s in it.</string>
+    <string name="map_headline_worlds_partial">%2$s on the map · %3$s · %1$d grouped</string>
     <string name="map_headline_plays">Within mapped regions, half of all plays come from %1$s — %2$d\u0025 of their tracks.</string>
     <!-- %3$s is a region NAME: a short noun phrase that names the region — its
          dominant genre or artist. Never a bare number, and never containing the
@@ -195,7 +197,8 @@
     <!-- Legend keys, sentence-fragment case: they label the ends of a colour
          ramp rather than standing on their own. -->
     <string name="map_legend_selected">selected region</string>
-    <string name="map_legend_rest">rest of the library</string>
+    <string name="map_legend_rest">other regions</string>
+    <string name="map_legend_outside">ungrouped</string>
     <string name="map_dot_outside_hint">Closest region: %1$s</string>
     <string name="map_legend_never">never played</string>
     <string name="map_legend_played">played at least once</string>
@@ -218,6 +221,11 @@
     <string name="cd_shuffle_smart">SMART shuffle on. Tap to change.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">By text</string>
+    <string name="search_by_sound">By sound</string>
+    <string name="search_sound_placeholder">Describe a sound or mood</string>
+    <string name="search_sound_hint">Try “gentle piano” or “epic orchestra”</string>
+    <string name="search_sound_unavailable">Sound search needs tracks analysed by SMART.</string>
     <string name="search_placeholder">Track, artist or lyrics</string>
     <string name="cd_close_search">Close search</string>
     <string name="cd_clear_query">Clear query</string>

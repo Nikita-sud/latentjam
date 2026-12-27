@@ -117,6 +117,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">شغّل بضعة مقاطع وستمتلئ هذه الصفحة بما يستحق العودة إليه.</string>
+    <string name="foryou_play_all">تشغيل الكل</string>
+    <string name="foryou_resume">متابعة</string>
     <string name="foryou_section_continue">لم تكتمل بعد</string>
     <string name="foryou_section_worth_revisiting">لم تسمعها منذ فترة</string>
     <string name="foryou_section_worlds">مزيجاتك</string>
@@ -160,7 +162,7 @@
     </plurals>
 
     <string name="map_headline_worlds">تنقسم مكتبتك إلى %2$s تضم %1$s. المس إحداها لتسمع ما فيها.</string>
-    <string name="map_headline_worlds_partial">تنقسم مكتبتك إلى %3$s تضم %1$d من أصل %2$s. المس إحداها لتسمع ما فيها.</string>
+    <string name="map_headline_worlds_partial">على الخريطة %2$s · %3$s · تم تجميع %1$d منها</string>
     <string name="map_headline_plays">في مناطق الخريطة، يأتي نصف مرات التشغيل من %1$s — أي %2$d\u0025 من مقاطعها.</string>
     <string name="map_headline_never_played">في مناطق الخريطة، لم تشغّل %1$d من أصل %2$s قط. لم تستمع إلى %4$d\u0025 من منطقة «%3$s».</string>
     <string name="map_headline_skips">في «%1$s» تتوقف أكثر من أي مكان آخر — %2$d\u0025 من مرات البدء.</string>
@@ -180,7 +182,8 @@
     <string name="map_empty_too_large">تحتوي مكتبتك على %1$s — أكثر من %2$s التي يمكن للخريطة عرضها حاليًا.</string>
 
     <string name="map_legend_selected">المنطقة المحددة</string>
-    <string name="map_legend_rest">بقية المكتبة</string>
+    <string name="map_legend_rest">المناطق الأخرى</string>
+    <string name="map_legend_outside">خارج المجموعات</string>
     <string name="map_dot_outside_hint">أقرب منطقة: %1$s</string>
     <string name="map_legend_never">لم تُشغَّل قط</string>
     <string name="map_legend_played">شُغِّلت مرة واحدة على الأقل</string>
@@ -203,6 +206,11 @@
     <string name="cd_shuffle_smart">تشغيل SMART العشوائي مفعّل. انقر للتغيير.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">بالنص</string>
+    <string name="search_by_sound">بالصوت</string>
+    <string name="search_sound_placeholder">صِف الصوت أو الأجواء</string>
+    <string name="search_sound_hint">جرّب «بيانو هادئ» أو «أوركسترا ملحمية»</string>
+    <string name="search_sound_unavailable">يتطلب البحث بالصوت أغاني حلّلها SMART.</string>
     <string name="search_placeholder">أغنية أو فنان أو كلمات</string>
     <string name="cd_close_search">إغلاق البحث</string>
     <string name="cd_clear_query">مسح نص البحث</string>

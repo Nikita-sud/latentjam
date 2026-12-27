@@ -113,6 +113,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Ouça algumas músicas e esta página vai encher-se de coisas que vale a pena revisitar.</string>
+    <string name="foryou_play_all">Ouvir tudo</string>
+    <string name="foryou_resume">Retomar</string>
     <string name="foryou_section_continue">Ainda inacabadas</string>
     <string name="foryou_section_worth_revisiting">Há tempos sem ouvir</string>
     <string name="foryou_section_worlds">Os seus mixes</string>
@@ -144,7 +146,7 @@
     </plurals>
 
     <string name="map_headline_worlds">O mapa agrupa %1$s em %2$s. Toque numa para ouvir o que tem dentro.</string>
-    <string name="map_headline_worlds_partial">O mapa agrupa %1$d de %2$s em %3$s. Toque numa para ouvir o que tem dentro.</string>
+    <string name="map_headline_worlds_partial">%2$s no mapa · %3$s · %1$d em grupos</string>
     <string name="map_headline_plays">Nas regiões do mapa, metade das reproduções vem de %1$s: %2$d\u0025 das suas faixas.</string>
     <string name="map_headline_never_played">Nas regiões do mapa, nunca reproduziu %1$d de %2$s. “%3$s” continua %4$d\u0025 sem ouvir.</string>
     <string name="map_headline_skips">É em “%1$s” que há mais desistências: %2$d\u0025 das reproduções iniciadas.</string>
@@ -164,7 +166,8 @@
     <string name="map_empty_too_large">A sua biblioteca tem %1$s — mais do que %2$s que o mapa consegue mostrar agora.</string>
 
     <string name="map_legend_selected">região selecionada</string>
-    <string name="map_legend_rest">resto da biblioteca</string>
+    <string name="map_legend_rest">outras regiões</string>
+    <string name="map_legend_outside">sem grupo</string>
     <string name="map_dot_outside_hint">Região mais próxima: %1$s</string>
     <string name="map_legend_never">nunca reproduzidas</string>
     <string name="map_legend_played">reproduzidas ao menos uma vez</string>
@@ -187,6 +190,11 @@
     <string name="cd_shuffle_smart">A ordem aleatória SMART está ativada. Toque para alterar.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Por texto</string>
+    <string name="search_by_sound">Por som</string>
+    <string name="search_sound_placeholder">Descreve o som ou o ambiente</string>
+    <string name="search_sound_hint">Experimenta «piano suave» ou «orquestra épica»</string>
+    <string name="search_sound_unavailable">A pesquisa por som requer músicas analisadas pelo SMART.</string>
     <string name="search_placeholder">Música, artista ou letra</string>
     <string name="cd_close_search">Fechar a pesquisa</string>
     <string name="cd_clear_query">Limpar o texto da pesquisa</string>

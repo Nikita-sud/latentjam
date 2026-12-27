@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.nikitasud.latentjam.smart.TrackId
@@ -195,7 +196,7 @@ class ChainPlanningDeviceTest {
             val artist = row / 8
             val style = artist % 40
             SmartTrack(
-                TrackId(row.toString()), vector(960, style, artist, 0.08f),
+                TrackId(row.toString()), vector(AUDIO_EMBEDDING_DIM, style, artist, 0.08f),
                 text = vector(384, style, artist, 0.1f), descriptor = vector(384, style, artist, 0.05f),
                 energy = 0.5f + noise() * 0.4f,
                 meta = TrackMeta("Title $row", "Artist $artist", "Album ${row / 12}", "Style $style", 1990 + style % 30),

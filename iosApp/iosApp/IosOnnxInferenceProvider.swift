@@ -293,7 +293,7 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
                 }
                 let audioEmbedding = try audio.run(
                     floats: [("waveform", [Float](repeating: 0, count: 320_000), [1, 320_000])],
-                    int64s: [], output: "embedding", outputCount: 960
+                    int64s: [], output: "embedding", outputCount: 384
                 )
                 let textTokens = try text.run(
                     floats: [], int64s: [
@@ -305,10 +305,10 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
                 // The genre / mood / energy head, over a unit vector and the window's own embedding.
                 if let error = self.loadSemantic() { throw OrtError.message(error) }
                 guard let semantic = self.semantic else { throw OrtError.message("The semantic head did not load") }
-                var unit = [Float](repeating: 0, count: 960)
+                var unit = [Float](repeating: 0, count: 384)
                 unit[0] = 1
                 let semanticScores = try semantic.run(
-                    floats: [("embedding", unit + audioEmbedding, [2, 960])],
+                    floats: [("embedding", unit + audioEmbedding, [2, 384])],
                     int64s: [], output: "semantic_scores", outputCount: 2 * 27
                 )
                 guard audioEmbedding.allSatisfy(\.isFinite),
@@ -317,7 +317,7 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
                     throw OrtError.message("A SMART graph failed finiteness checks")
                 }
                 let elapsed = Int((CFAbsoluteTimeGetCurrent() - started) * 1_000)
-                print("[SMART_SMOKE] ok audio=960 text=384 semantics=27 elapsed_ms=\(elapsed)")
+                print("[SMART_SMOKE] ok audio=384 text=384 semantics=27 elapsed_ms=\(elapsed)")
             } catch {
                 print("[SMART_SMOKE] failed: \(error.localizedDescription)")
             }
@@ -430,7 +430,7 @@ private func ortElementTypeName(_ type: ONNXTensorElementDataType) -> String {
     return "element type \(type.rawValue)"
 }
 
-/// "[1, 4, 961]" for refusal messages; an empty shape is the scalar "[]".
+/// "[1, 4, 385]" for refusal messages; an empty shape is the scalar "[]".
 private func ortShapeText(_ shape: [Int64]) -> String {
     "[" + shape.map { String($0) }.joined(separator: ", ") + "]"
 }

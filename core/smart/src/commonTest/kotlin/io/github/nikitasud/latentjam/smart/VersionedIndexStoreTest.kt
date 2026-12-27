@@ -23,6 +23,34 @@ class VersionedIndexStoreTest {
     private fun row(x: Float) = mapOf(TrackId("t") to floatArrayOf(x))
 
     @Test
+    fun savingAnotherEncoderPreservesAnUnmigratedLegacySnapshotForRollback() = runTest {
+        files["smart_index.bin"] = "previous" to row(1f)
+        val store = VersionedIndexStore("smart_index", ::file)
+        assertNull(store.load("current"))
+        store.saveSnapshot("current", StoredIndexSnapshot(row(2f)))
+        val restart = VersionedIndexStore("smart_index", ::file)
+        assertNotNull(restart.loadRows("previous") { _, _, _ -> })
+        restart.save("current", row(3f))
+        assertEquals("previous", files["smart_index.bin"]?.first)
+        restart.save("previous", row(1f))
+        assertNull(files["smart_index.bin"])
+    }
+
+    @Test
+    fun resetOnlyDeletesNamedVersionsEvenIfOthersWereOpened() = runTest {
+        files["smart_index.bin"] = "unrelated-legacy" to row(1f)
+        val store = VersionedIndexStore("smart_index", ::file)
+        store.save("previous", row(2f))
+        store.save("previous-preview", row(5f))
+        store.save("current", row(3f))
+        store.save("unrelated", row(4f))
+        store.clearAnalysisVersions("current", listOf("previous", "previous-preview"))
+        assertEquals(setOf("smart_index.bin", "smart_index.unrelated.bin"), files.keys)
+        store.clearAnalysisVersions("current", listOf("unrelated-legacy"))
+        assertEquals(setOf("smart_index.unrelated.bin"), files.keys)
+    }
+
+    @Test
     fun twoEncodersKeepTheirOwnVectorsAndTheLegacyFileIsAdoptedThenRetired() = runTest {
         // An earlier release's single file holds encoder A; this build runs encoder B.
         files["smart_index.bin"] = "A" to row(1f)

@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">ऑर्केस्ट्रा की धुनें</string>
+    <string name="sound_mix_dance_pop">डांस पॉप</string>
+    <string name="sound_mix_acoustic">अकूस्टिक गिटार</string>
+    <string name="sound_mix_ballads">नर्म बैलेड</string>
+    <string name="sound_mix_edm">जोशीला इलेक्ट्रॉनिक संगीत</string>
+    <string name="sound_mix_downtempo">धीमी लाउंज धुनें</string>
+    <string name="sound_mix_jazz">जैज़ की लय</string>
+    <string name="sound_mix_folk">लोक धुनें</string>
+    <string name="sound_mix_dark">सियाह सुर</string>
+    <string name="sound_mix_beats">बीट्स और सैंपल</string>
+    <string name="sound_mix_groove">मुलायम लय</string>
+    <string name="sound_mix_dream">सपनीली धुनें</string>
+    <string name="sound_mix_soaring">हौसला बढ़ाती धुनें</string>
+    <string name="sound_mix_piano">शांत पियानो</string>
+    <string name="sound_mix_ambient">तैरती एम्बिएंट धुनें</string>
+    <string name="sound_mix_synth">सिंथ की धड़कन</string>
+    <string name="sound_mix_funk">फ़ंक की ताल</string>
+    <string name="sound_mix_disco">डिस्को की ताल</string>
+    <string name="sound_mix_rock">गिटार रॉक</string>
+    <string name="sound_mix_heavy">भारी रिफ़</string>
+    <string name="sound_mix_rap">रैप और बीट्स</string>
+    <string name="sound_mix_trap">ट्रैप और बेस</string>
+    <string name="sound_mix_club">क्लब की बीट्स</string>
+    <string name="sound_mix_latin">लैटिन ताल</string>
+    <string name="sound_mix_indie">इंडी गिटार</string>
+    <string name="sound_mix_soul">सोल की आवाज़ें</string>
+    <string name="sound_mix_bass">दमदार बेस ड्रॉप</string>
+    <string name="sound_mix_breaks">ब्रोकन बीट्स</string>
+    <string name="sound_mix_fast">तेज़ और दमदार</string>
+    <string name="sound_mix_calm">सुकून भरी धुनें</string>
+    <string name="sound_mix_classical">तारों की जुगलबंदी</string>
+    <string name="sound_mix_cinematic">रोमांचक फ़िल्मी संगीत</string>
+</resources>

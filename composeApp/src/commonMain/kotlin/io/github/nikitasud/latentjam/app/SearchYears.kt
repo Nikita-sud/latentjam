@@ -41,8 +41,11 @@ internal data class SearchYears(val first: Int, val last: Int, val subject: Stri
                     ?.let { it to it + 9 }
                 if (range != null) {
                     val used = if (single != null) 1 else 2
-                    val subject = (tokens.subList(0, index) + tokens.subList(index + used, tokens.size))
-                        .filterNot { it.lowercase().trim('.', ',', '!', '?', '-') in FILLER }
+                    val rest = tokens.subList(0, index) + tokens.subList(index + used, tokens.size)
+                    // Keep the artist qualifier and the complete name, including words like "The".
+                    val phrase = rest.joinToString(" ")
+                    if (QueryRecovery.hasExplicitArtistQualifier(phrase)) return SearchYears(range.first, range.second, phrase)
+                    val subject = rest.filterNot { it.lowercase().trim('.', ',', '!', '?', '-') in FILLER }
                         .joinToString(" ")
                     return SearchYears(range.first, range.second, subject)
                 }

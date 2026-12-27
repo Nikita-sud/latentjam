@@ -193,7 +193,7 @@ it is computed on the device:
 
 | Signal | Dimensions | Where it comes from |
 |---|---:|---|
-| **Audio embedding** | 960 | A pruned MobileNetV4-Conv-M encoder over the raw waveform, its 4-bit weights run by LatentJam's own ONNX Runtime operator |
+| **Audio embedding** | 384 | S384-C MobileNetV4 on raw waveforms, with quantization-aware training and LatentJam's ONNX Runtime operator for 4-bit projections |
 | **Metadata embedding** | 384 | A 4 MB text encoder trained to reproduce MiniLM's sentence vectors (with search phrases in twenty languages), over trusted `genre; artist; original year; language` tags |
 | **Artist knowledge** | 384 | What an offline teacher wrote about the 350k MusicBrainz and Wikidata artists the name index knows (its 190k confident answers are kept, about 20 bytes each); a small adapter guesses it for the rest |
 
@@ -355,7 +355,8 @@ LatentJam builds on:
 
 - **[ONNX Runtime](https://onnxruntime.ai/)** — on-device inference on both platforms
 - **[MobileNetV4](https://arxiv.org/abs/2404.10518)** — the audio encoder's architecture
-- **[EfficientAT](https://github.com/fschmid56/EfficientAT)** — the audio teacher, and part of the genre head's weights (MIT)
+- **[EfficientAT](https://github.com/fschmid56/EfficientAT)** — the MN10 teacher for audio and semantic scores
+- **[PE-AV Large](https://huggingface.co/facebook/pe-av-large)** and **[CLAP2-L](https://huggingface.co/laion/clap2-large-audioxl-s1B)** — additional teachers for S384-C
 - **[MiniLM](https://arxiv.org/abs/2002.10957)** — the teacher behind the text embeddings and the knowledge pack
 - **[MusicBrainz](https://musicbrainz.org/)** and **[Wikidata](https://www.wikidata.org/)** — the CC0 artist data behind smart search and the knowledge pack
 - **[DeepSeek](https://www.deepseek.com/)** — the offline teacher whose artist descriptions the knowledge pack distills
@@ -368,10 +369,11 @@ LatentJam builds on:
 Bundled models under `androidApp/src/main/assets/ml/` (mirrored in `iosApp/iosApp/ml/`) are covered
 by permissive licences documented in [LICENSE-MODEL.txt](androidApp/src/main/assets/ml/LICENSE-MODEL.txt).
 
-**One caveat, from that same file:** two of its sections record that the rights review a public
-release requires has not been passed — `mnv4_audio.onnx` (the audio encoder's distillation data) and
-`universal_semantic_head.onnx` (the source audio of its FMA-derived branch and of the playlist
-libraries its 4-bit matrices were fine-tuned on). The Apache-2.0 grant in that file stands, but anyone repackaging the bundle should read it first: it
-states each case in full, with the required third-party attributions.
+The 2,994,310-byte S384-C encoder uses 4-bit projection blocks of 32 weights and INT8
+weights for the other convolutions. Its separate FP32 head, retained from the first S384-C
+preview, maps 384 audio features to 27 routing scores learned from open training records, MN10 targets and FMA
+genre tags. The [recording credits](androidApp/src/main/assets/ml/training-credits.tsv)
+list sources and licences. Those sources retain their own terms. The original training
+corpora of the teachers have not been independently cleared in full.
 
 <p align="center"><sub>Everything runs on your device. Your taste stays there.</sub></p>

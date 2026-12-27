@@ -8,6 +8,8 @@ License, Version 2.0 (included as LICENSE in the repository root):
   universal_semantic_head.onnx (with semantic_version.txt)
   text_encoder.onnx (with text_encoder_version.txt)
   text_vocab.txt
+  linear384.f16 and words.ljq (search by sound)
+  sound_titles.bin (mix names derived from words.ljq)
   artist_knowledge.bin
   artist_adapter.bin
 
@@ -19,38 +21,53 @@ music_entities_250k.bin is CC0-1.0 (see below).
 
 Copyright (c) 2026 LatentJam Project
 
+Text queries for audio search
+-----------------------------
+
+The query projection and bilingual concept directions were fitted using
+CLAP2-L and PE-AV Large on the music training split credited below. They
+use the existing text and S384-C QAT audio encoders. No listener queries,
+audio, playlists or ratings were used to train the projection.
+
 Audio encoder and semantic routing head
 ---------------------------------------
 
-mnv4_audio.onnx is the A0 MobileNetV4-Conv-M student from the 2026-10-10
-clean-data experiment. It was randomly initialized at the pruned p50 shape,
-then distilled from EfficientAT MN10 on 6,311 Free Music Archive (FMA) tracks
-whose recorded licences are CC BY, CC0 or public domain (256.98 hours). No
-Million Playlist Dataset (MPD) preview audio, playlist labels, previous
-student weights or generated audio trained A0. Its 46 pointwise/projection
-operators use LatentJam Q4Conv1x1; other convolutions are INT8. Export
-calibration uses 200 windows from the same licence-filtered FMA training set.
-The contract is mono waveform [1, 320000] (10 s at 32 kHz) to embedding
-[1, 960]. The EfficientAT teacher itself was
-pretrained on AudioSet; the student's data filtering does not assert
-independent rights clearance of the teacher's original training corpus.
+mnv4_audio.onnx is LatentJam S384-C with quantization-aware training
+(QAT). A signed 384-wide MobileNetV4 student processes 10 seconds of mono
+PCM at 32 kHz. Starting from step 62,500, we used the frozen FP32 student
+as the target for 6,000 updates with 4-bit projection weights and 2,000
+more with quantized activations and INT8 weights in the other convolutions.
+The mobile export uses 45 LatentJam Q4Conv1x1 projections in blocks of
+32 weights and 97 learned activation ranges. The fixed waveform frontend
+is shared with A0. The original S384-C encoder was distilled from
+EfficientAT MN10, Meta PE-AV Large and LAION CLAP2-L. See also
+https://huggingface.co/facebook/pe-av-large
+https://huggingface.co/laion/clap2-large-audioxl-s1B
 
-universal_semantic_head.onnx is the A0-nosyn head: 27 logistic regressions
-with freshly fitted coefficients, trained on clean FMA embeddings and
-EfficientAT MN10 targets, plus FMA genre labels. It uses no synthetic clips and
-no MPD-fitted weights. The output order follows the 27-label semantic_scores
-contract; these routing scores are not general probabilities of a listener's
-preference. Both mnv4_audio.onnx and universal_semantic_head.onnx are licensed
-Apache-2.0 by LatentJam.
+universal_semantic_head.onnx is a separate 27-score logistic head fitted
+on the earlier S384-C B32 export (s384-c62500-b32-v1) and reused unchanged
+with the QAT encoder. Targets use direct EfficientAT MN10 scores
+and FMA genre metadata. The sound-effects classifier uses catalog type
+and selected high-confidence MN10 labels. The scores guide routing and
+energy ranking. A0 and its semantic head were evaluation references only.
+The training pipeline used no listener library, private ratings or queues.
 
-Free Music Archive dataset attribution:
-Audio and metadata used offline during clean training of mnv4_audio.onnx and
-universal_semantic_head.onnx come from the Free Music
-Archive dataset (Defferrard, Benzi, Vandergheynst & Bresson, "FMA: A Dataset
-For Music Analysis", ISMIR 2017, https://github.com/mdeff/fma). FMA metadata
-(fma_metadata, tracks.csv) is licensed CC BY 4.0, and only tracks whose own
-recorded licence is CC BY, CC0 or public domain were used. No FMA audio or
-metadata ships with LatentJam.
+The adjacent training-credits.tsv lists the public recording sources,
+attributions, licence links and processing for 5,051 training records.
+These include Kevin MacLeod (incompetech.com), OpenGameArt contributors
+(https://opengameart.org/) and Freesound contributors in FUSS and
+RealDESED. Free Music Archive metadata is from Michaël Defferrard,
+Kirell Benzi, Pierre Vandergheynst and Xavier Bresson, FMA: A Dataset
+For Music Analysis, ISMIR 2017, https://github.com/mdeff/fma, CC BY 4.0.
+Genre tags were grouped under higher-level categories.
+https://creativecommons.org/licenses/by/3.0/
+https://creativecommons.org/licenses/by/4.0/
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The Apache licence covers the project's own contributions. The recordings,
+metadata, credits and upstream models retain their separate terms.
+No source audio or teacher checkpoints are bundled. There has been no
+independent rights review of every original teacher training example.
 
 The student implementation used PyTorch Image Models (timm), licensed
 Apache-2.0. The EfficientAT repository (code) is licensed MIT; its release

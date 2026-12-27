@@ -319,6 +319,13 @@ public interface SimilarityEngine {
         libraryMixVectors(ids)?.let(LibraryVectorRows::of)
 
     /**
+     * Rows for the 2D projection only. The same population and raw fingerprint as [libraryMixRows],
+     * with a separately versioned balance of audio and metadata. Alternate engines can use their
+     * existing mix geometry when a projection-specific fusion is unavailable.
+     */
+    public suspend fun libraryLayoutRows(ids: List<TrackId>): LibraryVectorRows? = libraryMixRows(ids)
+
+    /**
      * Builds mix vectors and batches the corresponding audio fingerprints through the universal
      * semantic head under the same engine lock.
      *
@@ -392,6 +399,16 @@ public interface SimilarityEngine {
      * network request, or additional model is involved.
      */
     public suspend fun semanticSearch(query: String, limit: Int = 50): List<ScoredTrack>
+
+    /** Whether this platform and model support sound queries, independent of indexing and SMART state. */
+    public val supportsSoundSearch: Boolean
+        get() = false
+
+    /**
+     * Ranks visible, already analysed tracks by the sound described in [query]. An empty result
+     * means the projection or the audio index could not serve this query. No audio is decoded.
+     */
+    public suspend fun soundSearch(query: String, limit: Int = 50): List<ScoredTrack> = emptyList()
 
     /**
      * Starts a new SMART queue: a coherent walk of up to [length] tracks from [seed].

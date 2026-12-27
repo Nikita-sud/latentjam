@@ -21,8 +21,8 @@ class HalfVectorsLibraryCheck {
             val files = File(dir, "files")
             val file = File(files, VersionedIndexStore.fileNameFor("smart_index", AUDIO_MODEL_VERSION)).takeIf { it.isFile } ?: File(files, "smart_index.bin")
             val snapshot = readIndexSnapshotFile(file, AUDIO_MODEL_VERSION) ?: continue
-            val floats = InMemoryVectorIndex(960)
-            val halves = InMemoryVectorIndex(960, HalfRowStore(960))
+            val floats = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM)
+            val halves = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM, HalfRowStore(AUDIO_EMBEDDING_DIM))
             for ((id, v) in snapshot.entries) {
                 floats.upsert(id, v)
                 halves.upsert(id, v)
@@ -40,8 +40,8 @@ class HalfVectorsLibraryCheck {
             }
             // The Map's worlds: the same k-means on both vector sets.
             val library = snapshot.entries.keys.map { TrackDescriptor(id = it, title = it.value) }
-            val worldsF = LibraryWorlds.discover(library, floats.entries(), 960)
-            val worldsH = LibraryWorlds.discover(library, halves.entries(), 960)
+            val worldsF = LibraryWorlds.discover(library, floats.entries(), AUDIO_EMBEDDING_DIM)
+            val worldsH = LibraryWorlds.discover(library, halves.entries(), AUDIO_EMBEDDING_DIM)
             val worldOf = HashMap<TrackId, Int>()
             worldsF.forEachIndexed { w, world -> world.tracks.forEach { worldOf[it.id] = w } }
             // Each half world matched to the float world it shares most songs with.

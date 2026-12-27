@@ -28,7 +28,7 @@ internal class SmartJourneyIntegrationTest {
             )
         }
         val vectors = tracks.associateTo(mutableMapOf()) { track ->
-            val vector = FloatArray(960) { if (it < 8) (random.nextFloat() - 0.5f) * 0.05f else 0f }
+            val vector = FloatArray(AUDIO_EMBEDDING_DIM) { if (it < 8) (random.nextFloat() - 0.5f) * 0.05f else 0f }
             vector[track.id.value.removePrefix("route-").toInt() % 3] += 1f
             val norm = sqrt(vector.sumOf { (it * it).toDouble() }).toFloat()
             for (i in vector.indices) vector[i] /= norm
@@ -41,9 +41,9 @@ internal class SmartJourneyIntegrationTest {
             )
         }))
         val engine = DefaultSimilarityEngine(
-            backend = FakeEmbeddingBackend(vectors), index = InMemoryVectorIndex(960),
+            backend = FakeEmbeddingBackend(vectors), index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM),
             store = FakeIndexStore(),
-            config = SmartEngineConfig(embeddingDim = 960, modelVersion = "journey-test"),
+            config = SmartEngineConfig(embeddingDim = AUDIO_EMBEDDING_DIM, modelVersion = "journey-test"),
             dispatcher = Dispatchers.Default.limitedParallelism(1, "journey-test"),
         )
         engine.initialize()

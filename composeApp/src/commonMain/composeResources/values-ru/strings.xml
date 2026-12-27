@@ -99,6 +99,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Послушайте несколько треков — и здесь появится то, к чему стоит вернуться.</string>
+    <string name="foryou_play_all">Слушать всё</string>
+    <string name="foryou_resume">Продолжить</string>
     <string name="foryou_section_continue">Не дослушано</string>
     <string name="foryou_section_worth_revisiting">Давно не слушали</string>
     <string name="foryou_section_worlds">Ваши миксы</string>
@@ -136,7 +138,7 @@
     </plurals>
 
     <string name="map_headline_worlds">Карта делит %1$s на %2$s. Коснитесь любой, чтобы услышать, что внутри.</string>
-    <string name="map_headline_worlds_partial">Карта делит %1$d из %2$s на %3$s. Коснитесь любой, чтобы услышать, что внутри.</string>
+    <string name="map_headline_worlds_partial">На карте %2$s · %3$s. В группах — %1$d.</string>
     <string name="map_headline_plays">В областях карты половина прослушиваний приходится на %1$s — %2$d\u0025 треков.</string>
     <string name="map_headline_never_played">В областях карты %2$s; не слушали: %1$d. Область «%3$s» не прослушана на %4$d\u0025.</string>
     <string name="map_headline_skips">Чаще всего вы бросаете треки здесь: «%1$s» — %2$d\u0025 запусков.</string>
@@ -156,7 +158,8 @@
     <string name="map_empty_too_large">В вашей медиатеке %1$s — это больше, чем %2$s, которые карта может показать сейчас.</string>
 
     <string name="map_legend_selected">выбранная область</string>
-    <string name="map_legend_rest">остальная медиатека</string>
+    <string name="map_legend_rest">другие группы</string>
+    <string name="map_legend_outside">вне групп</string>
     <string name="map_dot_outside_hint">Ближайшая область: %1$s</string>
     <string name="map_legend_never">ни разу не слушали</string>
     <string name="map_legend_played">слушали хотя бы раз</string>
@@ -178,6 +181,11 @@
     <string name="cd_shuffle_smart">Перемешивание SMART включено. Нажмите, чтобы изменить.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">По тексту</string>
+    <string name="search_by_sound">По звучанию</string>
+    <string name="search_sound_placeholder">Опиши звучание или настроение</string>
+    <string name="search_sound_hint">Попробуй «спокойное пианино» или «эпичная оркестровая музыка»</string>
+    <string name="search_sound_unavailable">Для поиска по звучанию нужны треки, проанализированные SMART.</string>
     <string name="search_placeholder">Трек, автор или слова</string>
     <string name="cd_close_search">Закрыть поиск</string>
     <string name="cd_clear_query">Очистить запрос</string>

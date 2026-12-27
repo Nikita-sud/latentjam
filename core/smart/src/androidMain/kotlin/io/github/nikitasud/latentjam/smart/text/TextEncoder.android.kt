@@ -9,11 +9,15 @@ import ai.onnxruntime.OrtEnvironment
 import io.github.nikitasud.latentjam.smart.offlineOrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
+import android.content.res.AssetManager
+import io.github.nikitasud.latentjam.smart.AUDIO_MODEL_VERSION
 import io.github.nikitasud.latentjam.smart.EngineError
 import io.github.nikitasud.latentjam.smart.SmartEngineException
+import io.github.nikitasud.latentjam.smart.TEXT_INDEX_VERSION
 import io.github.nikitasud.latentjam.smart.createOrtSession
 import java.io.InputStream
 import java.nio.LongBuffer
+import java.security.MessageDigest
 import kotlin.math.sqrt
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -27,15 +31,34 @@ import org.koin.dsl.module
 internal class OnnxTextEncoder(
     private val openModel: () -> InputStream,
     private val openVocab: () -> InputStream,
+    private val soundAssets: AssetManager? = null,
 ) : TextEncoder {
 
     constructor(context: Context) : this(
         openModel = { context.assets.open(MODEL_ASSET) },
         openVocab = { context.assets.open(VOCAB_ASSET) },
+        soundAssets = context.assets,
     )
 
     private var session: OrtSession? = null
     private var tokenizer: BertWordPieceTokenizer? = null
+    private var projection: AudioQueryProjection? = null
+    private var projectionAttempted = false
+
+    override val supportsSoundSearch: Boolean
+        get() = soundAssets != null && AUDIO_MODEL_VERSION == "s384-c62500-qat-b32-v2" &&
+            TEXT_INDEX_VERSION == "student-s256x3m-emb4-int8-trusted-v1"
+
+    // Called under the engine lock. A bad optional asset should cost at most one read per session.
+    override fun encodeAudioQuery(query: String): FloatArray? {
+        if (!supportsSoundSearch || query.isBlank() || session == null) return null
+        if (!projectionAttempted) {
+            projectionAttempted = true
+            projection = runCatching { soundAssets?.loadSoundProjection() }.getOrNull()
+        }
+        val model = projection ?: return null
+        return model.project(query, encode(query) ?: return null)
+    }
 
     override suspend fun load(): Result<Unit> {
         if (session != null && tokenizer != null) return Result.success(Unit)
@@ -117,12 +140,27 @@ internal class OnnxTextEncoder(
         runCatching { session?.close() }
         session = null
         tokenizer = null
+        projection = null
+        projectionAttempted = false
     }
 
     companion object {
         const val MODEL_ASSET = "ml/text_encoder.onnx"
         const val VOCAB_ASSET = "ml/text_vocab.txt"
     }
+}
+
+private fun AssetManager.loadSoundProjection(): AudioQueryProjection {
+    fun version(name: String) = open(name).bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+    fun checked(name: String, digest: String): ByteArray = open(name).use { it.readExactly() }.also {
+        require(MessageDigest.getInstance("SHA-256").digest(it).toHexString() == digest)
+    }
+    require(version("ml/embedding_version.txt") == AUDIO_MODEL_VERSION)
+    require(version("ml/text_encoder_version.txt") == TEXT_INDEX_VERSION)
+    return AudioQueryProjection.fromBytes(
+        checked("ml/linear384.f16", "4d4c783eebbdd840bf442003fa4e1342254589d5b4ed50d8ba0c0f2ddf2f29ef"),
+        checked("ml/words.ljq", "5acd60bb06c6d7a56cf20f9c5e1ffde33213d3dba6ceec34b27a3f2e1469c374"),
+    )
 }
 
 public actual fun smartTextEncoderModule(): Module = module {

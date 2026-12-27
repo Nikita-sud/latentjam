@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 /**
  * Guards the pure tensor packing for the semantics-aware scorer (`scoring-semtext-v1`). The layout
  * must mirror the offline harness's `sem_logits` + `_text_centroid` exactly — the ONNX↔torch parity
- * only holds if every candidate row is `[audio 960 ⊕ text 384]` and the state's centroid is the
+ * only holds if every candidate row is `[audio 384 ⊕ text 384]` and the state's centroid is the
  * unit-normalized, de-duplicated mean of the context tracks' text. The graceful-degradation
  * invariants (all-text-missing, null text matrix) are trained text-dropout paths and must produce
  * clean zero blocks, never NaNs or crashes.

@@ -155,11 +155,7 @@ sealed interface ForYouKicker {
 }
 
 /**
- * The single card at the top of the page.
- *
- * It exists because the decision window is about a minute: the first screen has to make one
- * confident play possible without scrolling or comparing. Everything below it is for browsing; this
- * is for not having to.
+ * Compact resume action or single suggestion when Today has no choices yet.
  *
  * @param kicker why this one. Data-derived and therefore different day to day — a line that always
  *   reads the same would be decoration.
@@ -172,7 +168,7 @@ data class ForYouHero(
 )
 
 /**
- * The page: one hero, then rows.
+ * The page: a short playable list, an optional single action, then browsing rows.
  *
  * The page carries no list of "offers" for the caller to record. Building a page offers nothing —
  * the rows compose only what fits the viewport — so the unit of an impression is a card reaching
@@ -181,8 +177,9 @@ data class ForYouHero(
 data class ForYouPage(
     val hero: ForYouHero? = null,
     val sections: List<ForYouSection> = emptyList(),
+    val today: List<TrackDescriptor> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = hero == null && sections.isEmpty()
+    val isEmpty: Boolean get() = today.isEmpty() && hero == null && sections.isEmpty()
 }
 
 /**
@@ -412,16 +409,27 @@ object ForYouBuilder {
                     shown >= localDayOf(lastPlayedAtMs)
             }
         }
-        val hero = hero(
-            byId, stats, recentEvents, nowMs, quietMs, excluded, cooledDiscoveries, dayIndex,
-            revisitIgnored,
+        // Reserve unfinished tracks before picking songs. A tap on Today starts at zero.
+        val unfinished = resumable(recentEvents, nowMs)
+            .filter { it.trackId in byId && it.trackId !in excluded }
+        val picks = ForYouToday.select(
+            byId, recentEvents, nowMs, dayIndex, excluded + unfinished.map { it.trackId },
         )
+        picks.mapTo(used) { it.id }
+        val hero = when {
+            unfinished.isNotEmpty() -> unfinished.first().let {
+                ForYouHero(byId.getValue(it.trackId), ForYouKicker.Resume, it.playedMs)
+            }
+            picks.isEmpty() -> fallbackHero(
+                byId, stats, nowMs, quietMs, excluded, cooledDiscoveries, dayIndex, revisitIgnored,
+            )
+            else -> null
+        }
         hero?.let { used.add(it.track.id) }
 
         val sections = mutableListOf<ForYouSection>()
-        continueListening(byId, recentEvents, nowMs, used)?.let(sections::add)
-        // Directly under the resume row: timing is the cheapest magic there is, and this is the
-        // one section whose claim is about RIGHT NOW.
+        val moreUnfinished = continueListening(byId, unfinished, used)
+        if (picks.isEmpty()) moreUnfinished?.let(sections::add)
         daypartSection(
             byId, recentEvents, worlds, stats, nowMs, used, localHourOf, cooledDiscoveries, dayIndex,
             daypartIgnored = { key, lastPlayedAtMs ->
@@ -450,16 +458,16 @@ object ForYouBuilder {
             semanticMixLabels = semanticMixLabels,
             dayIndex = dayIndex,
         )?.let(sections::add)
+        if (picks.isNotEmpty()) moreUnfinished?.let(sections::add)
         neverPlayed(
             library, worlds, stats, nowMs, used, cooledDiscoveries, retiredDiscoveries, dayIndex, localDayOf,
         )?.let(sections::add)
 
-        return ForYouPage(hero, sections)
+        return ForYouPage(hero, sections, today = picks)
     }
 
     /**
-     * Picks the one thing most worth offering, in descending order of how strong a claim it has:
-     * something interrupted, then a proven favourite gone quiet, then something owned and unheard.
+     * Without recent choices or a resume point, try a favourite gone quiet, then an unheard track.
      *
      * Falling through rather than insisting on one signal is what lets the card exist on day one and
      * still be the best available answer in month six. The unheard fallback skips
@@ -470,10 +478,9 @@ object ForYouBuilder {
      * carry the page — a card the listener has already scrolled past three days running is the
      * weaker offer of the two.
      */
-    private fun hero(
+    private fun fallbackHero(
         byId: Map<TrackId, TrackDescriptor>,
         stats: Map<TrackId, TrackStats>,
-        recentEvents: List<ListenEvent>,
         nowMs: Long,
         quietMs: Long,
         excluded: Set<TrackId>,
@@ -481,9 +488,6 @@ object ForYouBuilder {
         dayIndex: Int,
         ignored: (String, Long) -> Long?,
     ): ForYouHero? {
-        interrupted(byId, recentEvents, nowMs, excluded)?.let { (track, at) ->
-            return ForYouHero(track, ForYouKicker.Resume, at)
-        }
         // The strongest favourite gone quiet — unless it was the offer on a recent day and was
         // not taken, in which case it steps behind the others (ForYouRhythm.demoteIgnored). That
         // moves the hero every day without throwing the ranking away, and the pool never empties.
@@ -536,24 +540,13 @@ object ForYouBuilder {
         recentEvents
             .distinctBy { it.trackId }
             .filter { event ->
-                !event.completed &&
+                !event.completed && !event.skipped &&
                     event.playedMs >= MIN_RESUME_MS &&
                     (event.trackDurationMs ?: 0) >= MIN_RESUMABLE_DURATION_MS &&
                     // Guard against a stale position past the end of a since-replaced file.
                     (event.trackDurationMs ?: 0) > event.playedMs &&
-                    nowMs - event.startedAtMs <= RESUME_WINDOW_MS
+                    nowMs - event.startedAtMs in 0L..RESUME_WINDOW_MS
             }
-
-    /** The most recent track abandoned past [MIN_RESUME_MS], with where it stopped. */
-    private fun interrupted(
-        byId: Map<TrackId, TrackDescriptor>,
-        recentEvents: List<ListenEvent>,
-        nowMs: Long,
-        excluded: Set<TrackId>,
-    ): Pair<TrackDescriptor, Long>? =
-        resumable(recentEvents, nowMs)
-            .firstOrNull { event -> event.trackId !in excluded && byId.containsKey(event.trackId) }
-            ?.let { event -> byId.getValue(event.trackId) to event.playedMs }
 
     /**
      * Tracks left unfinished. Distinct from "recently played", which is memory — this is an
@@ -561,11 +554,10 @@ object ForYouBuilder {
      */
     private fun continueListening(
         byId: Map<TrackId, TrackDescriptor>,
-        recentEvents: List<ListenEvent>,
-        nowMs: Long,
+        unfinished: List<ListenEvent>,
         used: MutableSet<TrackId>,
     ): ForYouSection? {
-        val left = resumable(recentEvents, nowMs).filter { it.trackId !in used }
+        val left = unfinished.filter { it.trackId !in used }
         val picked = capPerArtist(left.mapNotNull { byId[it.trackId] })
         if (picked.isEmpty()) return null
         // Newest first, so the first event of a track is where it was last left.
@@ -779,7 +771,7 @@ object ForYouBuilder {
         // A generic mix is numbered by its own identity, not by where today's rotation put it: a
         // number counted in display order made "Discovery mix 2" a different mix every day.
         val genericNumber = visibleWorlds
-            .filter { it.nameSource == LibraryWorldNameSource.GENERIC }
+            .filter { it.nameSource == LibraryWorldNameSource.GENERIC && it.semanticTitle == null }
             .sortedBy { it.representative.id.value }
             .withIndex()
             .associate { (index, world) -> world to index + 1 }

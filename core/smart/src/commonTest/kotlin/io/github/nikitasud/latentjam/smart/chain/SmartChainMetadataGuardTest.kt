@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import io.github.nikitasud.latentjam.smart.ArrayVectorRow
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.test.Test
@@ -54,10 +55,10 @@ class SmartChainMetadataGuardTest {
     fun `alternate releases of the seed do not hide an eligible song beyond the retrieval limit`() {
         val copies = (0..100).map { row ->
             track(row, "Intro (Version $row)", "Same Artist").copy(
-                audioRow = ArrayVectorRow(FloatArray(960).also { it[0] = 1f; it[row + 1] = 0.01f }),
+                audioRow = ArrayVectorRow(FloatArray(AUDIO_EMBEDDING_DIM).also { it[0] = 1f; it[row + 1] = 0.01f }),
             )
         }
-        val other = track(500, "Other Song", "Other Artist")
+        val other = track(200, "Other Song", "Other Artist")
         val tracks = copies + other
         val snapshot = requireNotNull(SmartSnapshot.build(tracks))
         val result = SmartChain(
@@ -84,7 +85,7 @@ class SmartChainMetadataGuardTest {
 
     private fun track(row: Int, title: String, artist: String?) = SmartTrack(
         id = TrackId(row.toString()),
-        audio = FloatArray(960).also { it[row] = 1f },
+        audio = FloatArray(AUDIO_EMBEDDING_DIM).also { it[row] = 1f },
         meta = TrackMeta(title, artist, null, "Rock", null),
     )
 

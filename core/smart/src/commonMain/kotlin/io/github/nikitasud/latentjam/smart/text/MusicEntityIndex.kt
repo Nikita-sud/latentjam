@@ -20,8 +20,7 @@ package io.github.nikitasud.latentjam.smart.text
  *   values run to the next key's offset, the last key's to the value count
  * - the values: u24 entity ids, sorted within each key
  *
- * A key hash is the low 48 bits of FNV-1a 64 over a normalized name or name token. The shipped
- * index has no collision at 48 bits; one would only make a name ambiguous.
+ * A key hash is the low 48 bits of FNV-1a 64 over a normalized name or name token.
  *
  * Layout `LJENT3` holds the same keys and ids in about 70 % of the bytes, and resolves exactly alike:
  * - magic `LJENT3\0\0`, u32 key count, u32 value count, u32 entity count, four reserved bytes
@@ -32,6 +31,9 @@ package io.github.nikitasud.latentjam.smart.text
  * Forty bits name a key there, which the shipped keys never share; a stranger name would be taken
  * for a stored one with probability below one in a million per lookup. Unlike LJENT2 the entries are
  * checked as lookups read them, not all at once when the file is parsed.
+ *
+ * The shipped `LJX4` layout keeps those exact 40 bits and sorted IDs, sharing repeated lists
+ * and inlining singletons. See [AliasReader] for the binary layout.
  */
 public class MusicEntityIndex private constructor(
     private val bytes: AssetBytes,
@@ -39,6 +41,7 @@ public class MusicEntityIndex private constructor(
     private val valueCount: Int,
     private val compact: Boolean = false,
     private val entityCount: Long = 0,
+    private val aliases: AliasReader? = null,
 ) {
     private val valuesOffset = KEYS_OFFSET + keyCount * KEY_SIZE
 
@@ -47,6 +50,7 @@ public class MusicEntityIndex private constructor(
         val normalized = normalize(value)
         if (normalized.isEmpty()) return IntArray(0)
         val hash = fnv1a64(normalized.encodeToByteArray()) and HASH_MASK
+        aliases?.let { return it.lookup((hash shr 8).toLong()) }
         if (compact) return resolveCompact(hash)
         val bucket = (hash shr 32).toInt()
         val target = (hash and 0xffffffffuL).toLong()
@@ -71,9 +75,29 @@ public class MusicEntityIndex private constructor(
     /** True when the grounded query names this artist or one of its groups. */
     public fun matches(query: String, libraryArtist: String?): Boolean {
         if (libraryArtist.isNullOrBlank()) return false
-        val queryIds = resolve(query)
+        return matches(resolve(query), libraryArtist)
+    }
+
+    internal fun matches(queryIds: IntArray, libraryArtist: String): Boolean {
         if (queryIds.isEmpty()) return false
         val artistIds = resolve(libraryArtist)
+        // Very common aliases can have thousands of IDs. Most artist names have only one or two.
+        if (queryIds.size > 32L * artistIds.size) {
+            // IntArray.binarySearch is JVM-specific. Search the sorted IDs without boxing on either target.
+            for (id in artistIds) {
+                var lo = 0
+                var hi = queryIds.size
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    when {
+                        queryIds[mid] < id -> lo = mid + 1
+                        queryIds[mid] > id -> hi = mid
+                        else -> return true
+                    }
+                }
+            }
+            return false
+        }
         var queryIndex = 0
         var artistIndex = 0
         while (queryIndex < queryIds.size && artistIndex < artistIds.size) {
@@ -145,6 +169,7 @@ public class MusicEntityIndex private constructor(
          * The index reads [bytes] in place for as long as it lives; it never copies them.
          */
         public fun parse(bytes: AssetBytes): MusicEntityIndex? {
+            AliasReader.parse(bytes)?.let { return MusicEntityIndex(bytes, 0, 0, aliases = it) }
             if (bytes.size >= KEYS_OFFSET && MAGIC_COMPACT.indices.all { bytes[it] == MAGIC_COMPACT[it] }) {
                 return parseCompact(bytes)
             }
@@ -386,6 +411,31 @@ public class MusicEntityResolver(
 
     public fun matches(query: String, libraryArtist: String?): Boolean =
         index?.matches(query, libraryArtist) == true
+
+    /**
+     * A lazy predicate for one sequential library search. The caller may also search a year-filtered
+     * phrase in the same pass. Changing the phrase discards both its IDs and its artist answers.
+     * Keep this callback local to one search coroutine. It holds no process-wide query history.
+     */
+    public fun searchMatcher(): (String, String?) -> Boolean {
+        var phrase: String? = null
+        var ids = IntArray(0)
+        val answers = HashMap<String, Boolean>()
+        return match@{ query, artist ->
+            if (artist.isNullOrBlank()) return@match false
+            val loaded = index ?: return@match false
+            if (query != phrase) {
+                ids = loaded.resolve(query)
+                phrase = query
+                answers.clear()
+            }
+            if (ids.isEmpty()) return@match false
+            answers[artist] ?: loaded.matches(ids, artist).also { found ->
+                if (answers.size == 256) answers.clear()
+                answers[artist] = found
+            }
+        }
+    }
 
     /**
      * Whether an index loaded to answer from; reading it loads the index. A caller that treats

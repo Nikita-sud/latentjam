@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.localTimePoint
 import io.github.nikitasud.latentjam.history.TrackStats
@@ -44,7 +45,7 @@ class ForYouSimulation {
         val added = File(input, "added.tsv").takeIf(File::isFile)
             ?.readLines()?.map { it.trim().toLong() }
         val audio = floats(File(fixture, "audio.f32"))
-        val dim = 960
+        val dim = AUDIO_EMBEDDING_DIM
         val library = ids.mapIndexed { row, id ->
             TrackDescriptor(
                 id = TrackId(id),
@@ -268,7 +269,7 @@ class ForYouSimulation {
         }
         val byId = library.associateBy { it.id }
         val audio = floats(File(fixture, "audio.f32"))
-        val dim = 960
+        val dim = AUDIO_EMBEDDING_DIM
         val vectors = ids.mapIndexed { row, id ->
             TrackId(id) to audio.copyOfRange(row * dim, (row + 1) * dim)
         }.toMap()

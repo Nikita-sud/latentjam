@@ -30,7 +30,7 @@ class SmartInferenceDeviceTest {
     fun allProductionGraphsLoadAndRun() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val testContext = instrumentation.targetContext
-        val appContext = testContext.createPackageContext(APP_PACKAGE, Context.CONTEXT_IGNORE_SECURITY)
+        val appContext = testContext.createPackageContext(deviceAppPackage(), Context.CONTEXT_IGNORE_SECURITY)
         val context = object : ContextWrapper(testContext) {
             override fun getAssets() = appContext.assets
         }
@@ -39,7 +39,7 @@ class SmartInferenceDeviceTest {
         val audio = OnnxEmbeddingBackend(
             context,
             SmartEngineConfig(
-                embeddingDim = 960,
+                embeddingDim = AUDIO_EMBEDDING_DIM,
                 modelLocator = "ml/mnv4_audio.onnx",
                 modelVersion = "device-smoke",
             ),
@@ -57,7 +57,7 @@ class SmartInferenceDeviceTest {
             ),
         ).getOrThrow()
         val audioEmbedMs = elapsedMs(audioEmbedStarted)
-        assertEquals(960, embedding.size)
+        assertEquals(AUDIO_EMBEDDING_DIM, embedding.size)
         assertTrue(embedding.all(Float::isFinite))
         assertTrue(norm(embedding) in 0.99f..1.01f)
 
@@ -104,7 +104,7 @@ class SmartInferenceDeviceTest {
 
         val elapsedMs = (System.nanoTime() - started) / 1_000_000
         println(
-            "SMART_DEVICE_SMOKE ok audio=960 text=384 " +
+            "SMART_DEVICE_SMOKE ok audio=$AUDIO_EMBEDDING_DIM text=384 " +
                 "semantics=${TrackSemantics.OUTPUT_SIZE} knowledge=384 multilingual=true " +
                 "elapsed_ms=$elapsedMs",
         )
@@ -158,7 +158,4 @@ class SmartInferenceDeviceTest {
     private fun elapsedMs(started: Long): Long =
         (System.nanoTime() - started) / 1_000_000
 
-    private companion object {
-        const val APP_PACKAGE = "io.github.nikitasud.latentjam.kmp"
-    }
 }

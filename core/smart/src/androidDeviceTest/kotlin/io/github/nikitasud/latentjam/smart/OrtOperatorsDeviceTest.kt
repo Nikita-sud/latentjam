@@ -29,7 +29,7 @@ class OrtOperatorsDeviceTest {
     @Test
     fun everyKernelPathEncodesTheSameEmbedding() {
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val appContext = testContext.createPackageContext(APP_PACKAGE, Context.CONTEXT_IGNORE_SECURITY)
+        val appContext = testContext.createPackageContext(deviceAppPackage(), Context.CONTEXT_IGNORE_SECURITY)
         val model = appContext.assets.open("ml/mnv4_audio.onnx").use { it.readBytes() }
         val wave = FloatArray(WINDOW) {
             (0.1 * sin(2 * PI * 440 * it / RATE) + 0.05 * sin(2 * PI * 1_234 * it / RATE)).toFloat()
@@ -44,7 +44,7 @@ class OrtOperatorsDeviceTest {
             }
         }
         val detected = embeddings.getValue(null)
-        assertEquals(960, detected.size)
+        assertEquals(AUDIO_EMBEDDING_DIM, detected.size)
         assertTrue(detected.all(Float::isFinite))
         assertEquals(1.0, sqrt(detected.sumOf { it.toDouble() * it }), 1e-3)
         for ((path, embedding) in embeddings) {
@@ -77,7 +77,6 @@ class OrtOperatorsDeviceTest {
     }
 
     private companion object {
-        const val APP_PACKAGE = "io.github.nikitasud.latentjam.kmp"
         const val PATH_VARIABLE = "LJ_Q4_PATH"
         const val WINDOW = 320_000
         const val RATE = 32_000.0

@@ -95,6 +95,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Putar beberapa lagu dan halaman ini akan terisi hal-hal yang layak didengar lagi.</string>
+    <string name="foryou_play_all">Putar semua</string>
+    <string name="foryou_resume">Lanjutkan</string>
     <string name="foryou_section_continue">Belum selesai</string>
     <string name="foryou_section_worth_revisiting">Sudah lama tidak diputar</string>
     <string name="foryou_section_worlds">Mix Anda</string>
@@ -123,7 +125,7 @@
     </plurals>
 
     <string name="map_headline_worlds">%1$s mengelompok menjadi %2$s. Ketuk salah satunya untuk mendengar isinya.</string>
-    <string name="map_headline_worlds_partial">%1$d dari %2$s mengelompok menjadi %3$s. Ketuk salah satunya untuk mendengar isinya.</string>
+    <string name="map_headline_worlds_partial">%2$s di peta · %3$s · %1$d dalam grup</string>
     <string name="map_headline_plays">Di wilayah peta, separuh pemutaran berasal dari %1$s — %2$d\u0025 dari lagunya.</string>
     <string name="map_headline_never_played">Di wilayah peta, %1$d dari %2$s belum pernah diputar. Wilayah "%3$s" masih %4$d\u0025 belum didengar.</string>
     <string name="map_headline_skips">Di "%1$s" kamu paling sering berhenti — %2$d\u0025 dari pemutaran yang dimulai.</string>
@@ -143,7 +145,8 @@
     <string name="map_empty_too_large">Pustakamu punya %1$s — lebih banyak dari %2$s yang bisa ditampilkan peta saat ini.</string>
 
     <string name="map_legend_selected">wilayah terpilih</string>
-    <string name="map_legend_rest">sisa pustaka</string>
+    <string name="map_legend_rest">wilayah lain</string>
+    <string name="map_legend_outside">di luar grup</string>
     <string name="map_dot_outside_hint">Wilayah terdekat: %1$s</string>
     <string name="map_legend_never">belum pernah diputar</string>
     <string name="map_legend_played">pernah diputar setidaknya sekali</string>
@@ -166,6 +169,11 @@
     <string name="cd_shuffle_smart">Pemutaran acak SMART aktif. Ketuk untuk mengubah.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Teks</string>
+    <string name="search_by_sound">Suara</string>
+    <string name="search_sound_placeholder">Deskripsikan suara atau suasana</string>
+    <string name="search_sound_hint">Coba “piano lembut” atau “orkestra epik”</string>
+    <string name="search_sound_unavailable">Pencarian berdasarkan suara memerlukan lagu yang sudah dianalisis SMART.</string>
     <string name="search_placeholder">Lagu, artis, atau lirik</string>
     <string name="cd_close_search">Tutup pencarian</string>
     <string name="cd_clear_query">Hapus teks pencarian</string>

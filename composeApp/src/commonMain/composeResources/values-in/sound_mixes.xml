@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Skor orkestra</string>
+    <string name="sound_mix_dance_pop">Pop dansa</string>
+    <string name="sound_mix_acoustic">Gitar akustik</string>
+    <string name="sound_mix_ballads">Balada lembut</string>
+    <string name="sound_mix_edm">Hentakan elektronik</string>
+    <string name="sound_mix_downtempo">Lounge bertempo pelan</string>
+    <string name="sound_mix_jazz">Alunan jaz</string>
+    <string name="sound_mix_folk">Melodi rakyat</string>
+    <string name="sound_mix_dark">Nuansa gelap</string>
+    <string name="sound_mix_beats">Ketukan dan sampel</string>
+    <string name="sound_mix_groove">Groove lembut</string>
+    <string name="sound_mix_dream">Lembut bagai mimpi</string>
+    <string name="sound_mix_soaring">Melodi penyemangat</string>
+    <string name="sound_mix_piano">Piano teduh</string>
+    <string name="sound_mix_ambient">Ambien mengalun</string>
+    <string name="sound_mix_synth">Denyut synth</string>
+    <string name="sound_mix_funk">Irama funk</string>
+    <string name="sound_mix_disco">Irama disko</string>
+    <string name="sound_mix_rock">Gitar rock</string>
+    <string name="sound_mix_heavy">Riff berat</string>
+    <string name="sound_mix_rap">Rap dan ketukan</string>
+    <string name="sound_mix_trap">Dentum bas trap</string>
+    <string name="sound_mix_club">Irama klub</string>
+    <string name="sound_mix_latin">Irama Latin</string>
+    <string name="sound_mix_indie">Gitar indie</string>
+    <string name="sound_mix_soul">Vokal soul</string>
+    <string name="sound_mix_bass">Ledakan bas</string>
+    <string name="sound_mix_breaks">Ketukan patah</string>
+    <string name="sound_mix_fast">Cepat dan lantang</string>
+    <string name="sound_mix_calm">Melodi damai</string>
+    <string name="sound_mix_classical">Ansambel gesek</string>
+    <string name="sound_mix_cinematic">Ketegangan sinematik</string>
+</resources>

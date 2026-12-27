@@ -1,0 +1,34 @@
+<resources>
+    <string name="sound_mix_orchestral">Orkiestrowa muzyka filmowa</string>
+    <string name="sound_mix_dance_pop">Taneczny pop</string>
+    <string name="sound_mix_acoustic">Gitary akustyczne</string>
+    <string name="sound_mix_ballads">Nastrojowe ballady</string>
+    <string name="sound_mix_edm">Elektroniczna energia</string>
+    <string name="sound_mix_downtempo">Lounge w wolnym tempie</string>
+    <string name="sound_mix_jazz">Jazzowy groove</string>
+    <string name="sound_mix_folk">Ludowe melodie</string>
+    <string name="sound_mix_dark">Mroczne brzmienia</string>
+    <string name="sound_mix_beats">Bity i sample</string>
+    <string name="sound_mix_groove">Łagodny groove</string>
+    <string name="sound_mix_dream">Senna lekkość</string>
+    <string name="sound_mix_soaring">Melodie pełne uniesień</string>
+    <string name="sound_mix_piano">Spokojny fortepian</string>
+    <string name="sound_mix_ambient">Eteryczny ambient</string>
+    <string name="sound_mix_synth">Puls syntezatorów</string>
+    <string name="sound_mix_funk">Funkowe rytmy</string>
+    <string name="sound_mix_disco">Rytmy disco</string>
+    <string name="sound_mix_rock">Gitarowy rock</string>
+    <string name="sound_mix_heavy">Ciężkie riffy</string>
+    <string name="sound_mix_rap">Rap i bity</string>
+    <string name="sound_mix_trap">Trap i bas</string>
+    <string name="sound_mix_club">Klubowe rytmy</string>
+    <string name="sound_mix_latin">Latynoskie rytmy</string>
+    <string name="sound_mix_indie">Gitary indie</string>
+    <string name="sound_mix_soul">Soulowe wokale</string>
+    <string name="sound_mix_bass">Basowe dropy</string>
+    <string name="sound_mix_breaks">Łamane bity</string>
+    <string name="sound_mix_fast">Szybko i głośno</string>
+    <string name="sound_mix_calm">Spokojne melodie</string>
+    <string name="sound_mix_classical">Kameralne smyczki</string>
+    <string name="sound_mix_cinematic">Filmowe napięcie</string>
+</resources>

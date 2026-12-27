@@ -68,8 +68,8 @@ android {
         applicationId = "io.github.nikitasud.latentjam.kmp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 50
-        versionName = "0.9.9"
+        versionCode = 56
+        versionName = "0.10.5"
     }
 
     if (uploadKeystore != null) {
@@ -85,6 +85,16 @@ android {
     buildFeatures { resValues = true }
 
     buildTypes {
+        // A separate application and data directory for local debug and optimized previews.
+        // The normal APK and Play builds keep their existing identity.
+        if (providers.gradleProperty("latentjam.preview").orNull == "true") {
+            listOf("debug", "release").forEach { variant ->
+                getByName(variant) {
+                    applicationIdSuffix = ".preview"
+                    versionNameSuffix = "-preview"
+                }
+            }
+        }
         debug {
             // `-Platentjam.mapRefreshTestBuild=true`: a debug test build with the Map refresh (and region
             // identity, which follows it) on from the first launch. The app reads it only when debuggable.

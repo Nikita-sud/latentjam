@@ -105,6 +105,8 @@
 
     <!-- =========================================================== for you -->
     <string name="foryou_empty">Écoutez quelques morceaux et cette page se remplira de choses qui méritent qu'on y revienne.</string>
+    <string name="foryou_play_all">Tout lire</string>
+    <string name="foryou_resume">Reprendre</string>
     <string name="foryou_section_continue">Pas encore terminés</string>
     <string name="foryou_section_worth_revisiting">Pas écoutés depuis longtemps</string>
     <string name="foryou_section_worlds">Vos mixes</string>
@@ -136,7 +138,7 @@
     </plurals>
 
     <string name="map_headline_worlds">La carte répartit %1$s en %2$s. Touchez-en une pour écouter ce qu’elle contient.</string>
-    <string name="map_headline_worlds_partial">La carte répartit %1$d de vos %2$s en %3$s. Touchez-en une pour écouter ce qu’elle contient.</string>
+    <string name="map_headline_worlds_partial">%2$s sur la carte · %3$s · %1$d en groupe</string>
     <string name="map_headline_plays">Dans les régions de la carte, la moitié des écoutes vient de %1$s — %2$d \u0025 de leurs titres.</string>
     <string name="map_headline_never_played">Dans les régions de la carte, %1$d sur %2$s n’ont jamais été écoutés. « %3$s » reste inécoutée à %4$d \u0025.</string>
     <string name="map_headline_skips">C’est dans « %1$s » que vous décrochez le plus — %2$d \u0025 des lectures lancées.</string>
@@ -156,7 +158,8 @@
     <string name="map_empty_too_large">Votre bibliothèque compte %1$s — plus que les %2$s que la carte peut afficher pour l’instant.</string>
 
     <string name="map_legend_selected">région sélectionnée</string>
-    <string name="map_legend_rest">reste de la bibliothèque</string>
+    <string name="map_legend_rest">autres régions</string>
+    <string name="map_legend_outside">hors groupe</string>
     <string name="map_dot_outside_hint">Région la plus proche : %1$s</string>
     <string name="map_legend_never">jamais écoutés</string>
     <string name="map_legend_played">écoutés au moins une fois</string>
@@ -179,6 +182,11 @@
     <string name="cd_shuffle_smart">La lecture aléatoire SMART est activée. Appuyez pour changer.</string>
 
     <!-- ============================================================= search -->
+    <string name="search_by_text">Par texte</string>
+    <string name="search_by_sound">Par son</string>
+    <string name="search_sound_placeholder">Décris un son ou une ambiance</string>
+    <string name="search_sound_hint">Essaie « piano doux » ou « orchestre épique »</string>
+    <string name="search_sound_unavailable">La recherche par son nécessite des titres analysés par SMART.</string>
     <string name="search_placeholder">Titre, artiste ou paroles</string>
     <string name="cd_close_search">Fermer la recherche</string>
     <string name="cd_clear_query">Effacer le texte de recherche</string>

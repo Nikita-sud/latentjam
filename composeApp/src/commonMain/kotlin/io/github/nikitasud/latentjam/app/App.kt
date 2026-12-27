@@ -200,7 +200,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -320,6 +322,11 @@ private fun AppShell(
         val sleepTimerState by sleepTimer.state.collectAsState()
         LaunchedEffect(playback, smartQueueLength) {
             playback.setSmartQueueLength(smartQueueLength)
+        }
+        LaunchedEffect(playback, settings) {
+            // Keep a restored queue on initial subscription. A change replaces only generated
+            // recommendations, leaving the playing track, curated rows and manual picks intact.
+            settings.learnFromHabits.drop(1).collectLatest { playback.invalidateSmartFuture() }
         }
         val artistVarietyApplier = remember(engine, playback) {
             ArtistVarietyApplier(
@@ -2673,6 +2680,8 @@ private fun AppShell(
                                             playlistArtworkUris = playlistArtworkUris,
                                             accent = accent::value,
                                             page = shownForYou,
+                                            currentTrackId = currentTrack?.id,
+                                            isPlaying = currentTrackPlaying,
                                             contentPadding = listPadding,
                                             isRefreshing = forYouPage.forYouRefreshing,
                                             // Never built yet (or emptied by an exclusion change) and
@@ -4845,7 +4854,9 @@ private fun rememberSemanticMixLabels(): Map<LibraryWorldSemanticTitle, String> 
     val soundEffectsMixLabel = stringResource(Res.string.foryou_mix_sound_effects)
     val spokenAudioMixLabel = stringResource(Res.string.foryou_mix_spoken_audio)
     val instrumentalMixLabel = stringResource(Res.string.foryou_mix_instrumental)
+    val sounds = soundMixLabels()
     return remember(
+        sounds,
         memeViralMixLabel,
         soundEffectsMixLabel,
         spokenAudioMixLabel,
@@ -4856,7 +4867,7 @@ private fun rememberSemanticMixLabels(): Map<LibraryWorldSemanticTitle, String> 
             LibraryWorldSemanticTitle.SOUND_EFFECTS to soundEffectsMixLabel,
             LibraryWorldSemanticTitle.SPOKEN_AUDIO to spokenAudioMixLabel,
             LibraryWorldSemanticTitle.INSTRUMENTAL to instrumentalMixLabel,
-        )
+        ) + sounds
     }
 }
 

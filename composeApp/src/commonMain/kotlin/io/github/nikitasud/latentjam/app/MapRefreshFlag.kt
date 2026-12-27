@@ -4,6 +4,9 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.smart.cluster.LibraryLayout
+import io.github.nikitasud.latentjam.smart.cluster.LibraryVectorSource
+
 /**
  * Whether the Map refreshes small library changes instead of rebuilding them.
  * On since 0.9.3 (device checks passed; the owner accepted the identity trade). The debug switches below stay
@@ -16,9 +19,13 @@ internal object MapRefreshFlag {
 
     val enabled: Boolean get() = DEFAULT || mapRefreshOverride()
 
-    /** Identity of the inputs a stored refresh state was built from; any difference rebuilds. */
-    fun inputVersion(source: io.github.nikitasud.latentjam.smart.cluster.LibraryVectorSource, dim: Int): String =
-        "${io.github.nikitasud.latentjam.smart.cluster.LibraryLayout.cacheVersion}|$source|$dim|refresh-v2"
+    /** Region memberships keep their original hashes and snapshot keys across coordinate changes. */
+    fun inputVersion(source: LibraryVectorSource, dim: Int): String =
+        "${LibraryLayout.regionVersion}|$source|$dim|refresh-v2"
+
+    /** PCA basis, reduced rows and neighbours must change with the rendered coordinates. */
+    fun layoutInputVersion(source: LibraryVectorSource, dim: Int): String =
+        "${LibraryLayout.cacheVersion}|$source|$dim|refresh-v2"
 }
 
 /**

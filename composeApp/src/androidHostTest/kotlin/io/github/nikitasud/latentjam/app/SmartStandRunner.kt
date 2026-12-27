@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
 import io.github.nikitasud.latentjam.history.DefaultListeningHistory
 import io.github.nikitasud.latentjam.history.HistoryStore
 import io.github.nikitasud.latentjam.history.SmartImpressionLog
@@ -14,6 +15,7 @@ import io.github.nikitasud.latentjam.smart.InMemoryVectorIndex
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.AUDIO_MODEL_VERSION
+import io.github.nikitasud.latentjam.smart.AUDIO_ENERGY_VERSION
 import io.github.nikitasud.latentjam.smart.readAudioIndexSnapshot
 import io.github.nikitasud.latentjam.smart.readIndexSnapshotFile
 import io.github.nikitasud.latentjam.smart.text.ArtistKnowledge
@@ -73,7 +75,7 @@ class SmartStandRunner {
         val files = File(dir, "files")
 
         val vectors = checkNotNull(readAudioIndexSnapshot(files, "smart_index", AUDIO_MODEL_VERSION)) { "smart_index" }
-        val energies = readIndexSnapshotFile(versioned(files, "smart_energy", "semantic-energy-v1-$AUDIO_MODEL_VERSION"), "semantic-energy-v1-$AUDIO_MODEL_VERSION")
+        val energies = readIndexSnapshotFile(versioned(files, "smart_energy", AUDIO_ENERGY_VERSION), AUDIO_ENERGY_VERSION)
             ?.entries?.mapValues { it.value[0].toDouble() }.orEmpty()
         val texts = readIndexSnapshotFile(File(files, "smart_text_index.bin"), "student-s256x3m-emb4-int8-trusted-v1")?.entries.orEmpty()
         println("SMART stand: ${texts.size} text vectors")
@@ -227,7 +229,7 @@ class SmartStandRunner {
             override fun close() = Unit
         }
         val config = io.github.nikitasud.latentjam.smart.SmartEngineConfig(
-            embeddingDim = 960, modelLocator = "ml/mnv4_audio.onnx", modelVersion = AUDIO_MODEL_VERSION, typicalityWeight = 0f,
+            embeddingDim = AUDIO_EMBEDDING_DIM, modelLocator = "ml/mnv4_audio.onnx", modelVersion = AUDIO_MODEL_VERSION, typicalityWeight = 0f,
             continueAfterExhaustion = true, judgedScoring = true,
             artistRunPenalty = ARTIST_VARIETY_PENALTIES[System.getenv("LJ_STAND_ARTIST_VARIETY")?.toInt() ?: DEFAULT_ARTIST_VARIETY],
             queueClassPenalty = System.getenv("LJ_STAND_CLASS")?.toFloat() ?: SMART_QUEUE_CLASS_PENALTY,
@@ -243,7 +245,7 @@ class SmartStandRunner {
         )
         val engine = io.github.nikitasud.latentjam.smart.createHostSimilarityEngine(
             config, backend, store(versioned(files, "smart_index", AUDIO_MODEL_VERSION).name), store("smart_text_index.bin"),
-            store(versioned(files, "smart_energy", "semantic-energy-v1-$AUDIO_MODEL_VERSION").name), knowledge,
+            store(versioned(files, "smart_energy", AUDIO_ENERGY_VERSION).name), knowledge,
             half = System.getenv("LJ_STAND_FP32") != "1",
             semanticText = System.getenv("LJ_STAND_ENGINE_B_TEXT")?.takeIf { config.engineB && it.isNotBlank() }?.let { rawPath ->
                 val f = File(rawPath).let { if (it.isDirectory) File(it, dir.name + ".bin") else it }

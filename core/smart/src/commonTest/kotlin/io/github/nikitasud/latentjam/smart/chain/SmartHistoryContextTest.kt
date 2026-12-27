@@ -227,7 +227,7 @@ internal class SmartHistoryContextTest {
             state: FloatArray,
             candidates: FloatArray,
         ): FloatArray {
-            // The fused scorer state is [960 encoder ⊕ 384 session-text-centroid]; capture the tail.
+            // The fused scorer state is [384 encoder ⊕ 384 session-text-centroid]; capture the tail.
             this.centroid = state.copyOfRange(
                 PredictorRuntime.EMBEDDING_DIM,
                 PredictorRuntime.SCORER_INPUT_DIM,
