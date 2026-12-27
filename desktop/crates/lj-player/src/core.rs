@@ -1024,7 +1024,7 @@ impl PlayerCore {
         let Some(command) = self.with_rows_now(command) else {
             return;
         };
-        self.note_clock();
+        let now = self.note_clock();
         // Many commands may come before the next tick, and each may open files: the song that
         // plays is kept fed between them.
         self.feed_song();
@@ -1036,6 +1036,12 @@ impl PlayerCore {
         // as it is.
         if matches!(command, Command::Wake) {
             return;
+        }
+        // At rest no tick may have come for long (the computer slept): a sleep timer whose time
+        // ran out meanwhile ends now, before the command, and does not stop what it starts.
+        if !self.wants_sound() {
+            self.sleep.tick(now);
+            self.apply_sleep_requests();
         }
         if let Command::NextStartFrom { source, surface } = command {
             self.next_start = (source, surface);

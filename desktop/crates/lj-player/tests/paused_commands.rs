@@ -297,3 +297,31 @@ fn the_sleep_timer_set_at_rest_still_fires() {
     assert!(rig.device.paused.load(Ordering::SeqCst));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A sleep timer that ran out while the computer slept, the music paused: the next Play goes on.
+#[test]
+fn a_sleep_timer_that_ran_out_at_rest_lets_the_next_play_go_on() {
+    let dir = temp_dir("paused-sleep-over");
+    let one = level_file(&dir, "one", 3277, 20.0);
+    let mut rig = Rig::new(config(None));
+    rig.send(Command::PlayTracks {
+        tracks: vec![one],
+        index: 0,
+    });
+    rig.run_ms(1_000);
+    rig.send(Command::SleepTimer(SleepRequest::Minutes(1)));
+    rig.send(Command::Pause);
+    rig.run_ms(2_000);
+    assert!(matches!(
+        state(&mut rig).sleep_timer,
+        SleepTimerState::Countdown { .. }
+    ));
+    // The clock goes on, and no tick comes.
+    rig.clock.fetch_add(600_000, Ordering::SeqCst);
+    rig.send(Command::Play);
+    rig.run_ms(500);
+    let s = state(&mut rig);
+    assert!(s.playing, "the timer stopped the new Play");
+    assert_eq!(s.sleep_timer, SleepTimerState::Off);
+    let _ = std::fs::remove_dir_all(&dir);
+}

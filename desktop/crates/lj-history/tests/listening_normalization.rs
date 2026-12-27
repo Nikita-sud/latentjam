@@ -300,6 +300,32 @@ fn a_completed_listen_resumed_near_its_end_is_not_a_second_play() {
 }
 
 #[test]
+fn a_pause_of_hours_inside_a_song_parts_the_sessions_around_it() {
+    let start = 10 * DAY;
+    let sessions = |pause: i64| {
+        let resumed_at = start + 4 * MINUTE + pause;
+        let events = [
+            event("a", start).build(),
+            event("b", start + 3 * MINUTE)
+                .listened(Some(MINUTE))
+                .played(MINUTE)
+                .completed(false)
+                .build(),
+            event("b", resumed_at)
+                .listened(Some(2 * MINUTE))
+                .played(3 * MINUTE)
+                .start(None)
+                .build(),
+            event("c", resumed_at + 2 * MINUTE).build(),
+            event("d", resumed_at + 5 * MINUTE).build(),
+        ];
+        normalize(&events, NOW).session_ids
+    };
+    assert_eq!(vec![0, 0, 1, 1], sessions(3 * HOUR));
+    assert_eq!(vec![0, 0, 0, 0], sessions(10 * MINUTE));
+}
+
+#[test]
 fn a_restart_from_the_top_is_not_joined() {
     let first = event("a", 10 * DAY)
         .listened(Some(190_000))

@@ -596,7 +596,7 @@ fn when<'a>(app: &'a App, d: &'a StatsData) -> El<'a> {
                         format!(
                             "{} \u{b7} {}",
                             s::stats_typical(),
-                            s::tracks(sess.median_plays.max(0) as usize)
+                            s::listens(sess.median_plays.max(0) as usize)
                         ),
                         SECONDARY,
                         p.dim

@@ -55,6 +55,8 @@ const MONTH_BARS: i32 = 12;
 const DAILY_UNDER_DAYS: i64 = 60;
 const YEARLY_FROM_DAYS: i64 = 2 * 365;
 const CANCELLATION_CHECK_MASK: usize = 1023;
+const QUARTER_HOUR_MS: i64 = 15 * 60 * 1000;
+const MAX_HOUR_STEPS: i32 = 7 * 24 * 4;
 
 /// Same-artist share is shown only over at least this many picked steps.
 pub const MIN_PICK_STEPS: i32 = 30;
@@ -1141,6 +1143,40 @@ pub fn habits_with(
     })
 }
 
+/// Adds a listen of [listened_ms] from [start_ms], which is in [start_hour], to the [hours] it went
+/// on through: a recording of six hours begun at 23:00 was listened to at night. In steps to the
+/// next quarter of an hour, where the hours of every time zone turn.
+fn add_by_hour(
+    hours: &mut [i64; 24],
+    start_ms: i64,
+    listened_ms: i64,
+    start_hour: i32,
+    time_point_of: &dyn Fn(i64) -> LocalTimePoint,
+) {
+    let mut at = start_ms;
+    let mut left = listened_ms.max(0);
+    let mut hour = start_hour;
+    let mut steps = 0;
+    while left > 0 {
+        steps += 1;
+        // Past a week a length is a mistake in the log, and is not walked through.
+        let part = if steps > MAX_HOUR_STEPS {
+            left
+        } else {
+            left.min(QUARTER_HOUR_MS - at.rem_euclid(QUARTER_HOUR_MS))
+        };
+        if (0..=23).contains(&hour) {
+            let total = &mut hours[hour as usize];
+            *total = saturating_duration_add(*total, part);
+        }
+        left -= part;
+        if left > 0 {
+            at = at.wrapping_add(part);
+            hour = time_point_of(at).hour_of_day;
+        }
+    }
+}
+
 /// `ListeningInsights.period` without a cancellation check.
 pub fn period(
     history: &NormalizedHistory,
@@ -1231,9 +1267,22 @@ pub fn period_with(
         }
         let listened = event.effective_listened_ms().max(0);
         session_listened[session] = saturating_duration_add(session_listened[session], listened);
-        if in_period && (0..=23).contains(&point.hour_of_day) {
-            let hour = point.hour_of_day as usize;
-            hours[hour] = saturating_duration_add(hours[hour], listened);
+        if in_period {
+            match history.halves.get(&index) {
+                None => add_by_hour(
+                    &mut hours,
+                    event.started_at_ms,
+                    listened,
+                    point.hour_of_day,
+                    time_point_of,
+                ),
+                Some(halves) => {
+                    for &(start, heard) in halves {
+                        let hour = time_point_of(start).hour_of_day;
+                        add_by_hour(&mut hours, start, heard, hour, time_point_of);
+                    }
+                }
+            }
         }
         // Bars measure listening time, skipped starts included, like the daily chart.
         if in_period && scale != ActivityScale::Day {

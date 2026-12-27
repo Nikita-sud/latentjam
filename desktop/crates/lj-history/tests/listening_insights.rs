@@ -616,6 +616,58 @@ fn hours_measure_listening_time_including_skips() {
 }
 
 #[test]
+fn a_long_listen_counts_in_every_hour_it_went_on_through() {
+    let long = |start: i64, listened: i64, from: i64, origin: Option<ListenOrigin>| {
+        let mut event = ListenEvent::new(
+            "a-one-1",
+            start,
+            from + listened,
+            Some(6 * HOUR),
+            false,
+            false,
+        );
+        event.listened_ms = Some(listened);
+        event.origin = origin;
+        Arc::new(event)
+    };
+    let week = |events: &[Arc<ListenEvent>]| {
+        let library: HashMap<TrackId, TrackDescriptor> = HashMap::new();
+        insights_period(
+            &normalize(events, NOW),
+            &library,
+            Some(NOW - 7 * DAY),
+            NOW,
+            &InsightsOptions::new(&utc),
+        )
+        .listened_ms_by_hour
+    };
+    let night = week(&[long(day_at_hm(1, 23, 30), 6 * HOUR, 0, None)]);
+    assert_eq!(30 * MINUTE, night[23]);
+    for (hour, heard) in night.iter().enumerate().take(5) {
+        assert_eq!(HOUR, *heard, "hour {hour}");
+    }
+    assert_eq!(30 * MINUTE, night[5]);
+    assert_eq!(6 * HOUR, night.iter().sum::<i64>());
+    // Paused and gone on with hours later: one listen, heard at both times.
+    let twice = week(&[
+        long(day_at_hm(1, 8, 0), 30 * MINUTE, 0, None),
+        long(
+            day_at_hm(1, 13, 30),
+            30 * MINUTE,
+            30 * MINUTE,
+            Some(ListenOrigin::default()),
+        ),
+    ]);
+    assert_eq!(30 * MINUTE, twice[8]);
+    assert_eq!(30 * MINUTE, twice[13]);
+    assert_eq!(HOUR, twice.iter().sum::<i64>());
+    // A length no listen has is walked through for a week; the rest stands in one hour.
+    let absurd = week(&[long(day_at_hm(1, 8, 0), i64::MAX, 0, None)]);
+    assert_eq!(7 * HOUR, absurd[7]);
+    assert_eq!(i64::MAX - 7 * DAY + 7 * HOUR, absurd[8]);
+}
+
+#[test]
 fn an_album_is_counted_as_the_library_files_it() {
     // One album, two credits on its tracks and no album artist: by itself the log would count two albums.
     let plays = cat(&[

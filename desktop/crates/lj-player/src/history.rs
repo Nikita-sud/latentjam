@@ -1082,7 +1082,6 @@ impl HistoryRecorder {
             self.smart_log.on_listen(&event, by_pause, at_ms);
             return;
         }
-        let recorded = self.as_written(event.clone());
         // A restore never commits between its check of the log and its renames with a listen
         // landing in between (that listen would go to the file being replaced).
         let _data = lj_backup::device::lock_data();
@@ -1091,6 +1090,9 @@ impl HistoryRecorder {
         if self.held_on_disk {
             self.add_held_listens();
         }
+        // Under the lock: a merge under way moves the log's listens and notes where they went
+        // while it holds it, and this one goes after them.
+        let recorded = self.as_written(event.clone());
         // As on the phone, a failed write costs this listen only; recording goes on. SMART's log
         // follows the queue's own ids and hears of the row that played.
         match self.history.record(recorded) {
@@ -1253,6 +1255,34 @@ mod tests {
             })
             .collect();
         assert_eq!(outcomes.first().map(|o| o.0.as_str()), Some("key-a"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A listen that ends while its track is being merged waits for the merge, and stands under
+    /// the kept song.
+    #[test]
+    fn a_listen_that_ends_during_a_merge_is_written_under_the_survivor() {
+        let dir = scratch("merging");
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let (go, may_go) = std::sync::mpsc::channel::<()>();
+        let folder = dir.clone();
+        let player = std::thread::spawn(move || {
+            let mut recorder = HistoryRecorder::in_directory(&folder);
+            ready.send(()).unwrap();
+            may_go.recv().unwrap();
+            recorder.write(listen("a", 1_000), false, 1_000);
+            ids(&recorder)
+        });
+        is_ready.recv().unwrap();
+        let data = lj_backup::device::lock_data();
+        go.send(()).unwrap();
+        // Time for the listen to come as far as the lock; on a slow machine it comes later, and
+        // the outcome is the same.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let merges = lj_backup::merges::remember(None, &[("a".into(), "c".into())]);
+        std::fs::write(dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE), merges).unwrap();
+        drop(data);
+        assert_eq!(player.join().unwrap(), ["c"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

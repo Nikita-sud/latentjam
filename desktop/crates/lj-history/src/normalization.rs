@@ -6,7 +6,7 @@
 //! one listen, and cut into sessions.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lj_library::name_key::name_key;
@@ -45,6 +45,8 @@ pub struct NormalizedHistory {
     /// Start of the first event that [marks_log_start] (of the first event when none does), or
     /// none for an empty log.
     pub log_start_ms: Option<i64>,
+    /// The start and the time heard of each part of a joined listen, by its index in [events].
+    pub(crate) halves: HashMap<usize, Vec<(i64, i64)>>,
 }
 
 impl NormalizedHistory {
@@ -80,8 +82,12 @@ struct Normalizer {
     breaks: Vec<bool>,
     ends: Vec<i64>,
     session_ids: Vec<i32>,
+    halves: HashMap<usize, Vec<(i64, i64)>>,
     session: i32,
     last_end: i64,
+    /// The last listen was resumed after a pause longer than a session has: the next one begins
+    /// another.
+    broken_inside: bool,
 }
 
 impl Normalizer {
@@ -97,7 +103,16 @@ impl Normalizer {
         if let Some(previous) = &previous {
             if !overlap && continues_listen(previous, self.last_end, event) {
                 let last = self.joined.len() - 1;
+                self.halves
+                    .entry(last)
+                    .or_insert_with(|| {
+                        vec![(previous.started_at_ms, previous.listened_ms.unwrap_or(0))]
+                    })
+                    .push((event.started_at_ms, event.listened_ms.unwrap_or(0)));
                 self.joined[last] = Arc::new(join(previous, event));
+                if event.started_at_ms.saturating_sub(self.last_end) > SESSION_GAP_MS {
+                    self.broken_inside = true;
+                }
                 self.last_end = event
                     .started_at_ms
                     .wrapping_add(event.listened_ms.unwrap_or(0));
@@ -109,10 +124,14 @@ impl Normalizer {
         if previous.is_some() {
             // 4. The previous listen is final now: its end, capped at this start, cuts sessions.
             let previous_end = self.ends[position - 1].min(event.started_at_ms);
-            if overlap || event.started_at_ms.wrapping_sub(previous_end) > SESSION_GAP_MS {
+            if overlap
+                || self.broken_inside
+                || event.started_at_ms.wrapping_sub(previous_end) > SESSION_GAP_MS
+            {
                 self.session = self.session.wrapping_add(1);
             }
         }
+        self.broken_inside = false;
         self.joined.push(Arc::clone(event));
         self.breaks.push(overlap);
         self.session_ids.push(self.session);
@@ -173,8 +192,10 @@ pub fn normalize_with(
         breaks: Vec::with_capacity(input.len()),
         ends: Vec::with_capacity(input.len()),
         session_ids: Vec::with_capacity(input.len()),
+        halves: HashMap::new(),
         session: 0,
         last_end: i64::MIN,
+        broken_inside: false,
     };
     // 1. Exact duplicates by (track, start): keep the copy that knows its origin, else the first.
     let mut index = 0;
@@ -210,6 +231,7 @@ pub fn normalize_with(
         session_ids: state.session_ids,
         breaks_before: state.breaks,
         log_start_ms,
+        halves: state.halves,
     })
 }
 
