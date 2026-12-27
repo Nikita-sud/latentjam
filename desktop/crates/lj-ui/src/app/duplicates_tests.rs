@@ -2435,7 +2435,7 @@ fn a_merged_copy_that_still_plays_is_the_kept_song() {
     for m in heart(&a) {
         let _ = a.update(m);
     }
-    assert_eq!(a.x.stores.favorite_list, [kept.clone()]);
+    assert_eq!(a.x.stores.favorite_list, std::slice::from_ref(&kept));
     let menu = a.player_menu();
     let on = |label: &str| {
         menu.iter().any(|e| {
