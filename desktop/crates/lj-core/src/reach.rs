@@ -120,8 +120,11 @@ fn begins_file_system(
         None
     };
     let dir = real.as_deref().unwrap_or(dir);
-    dir.parent()
-        .is_some_and(|parent| device(dir) != device(parent))
+    // A folder that cannot be looked at (its drive just went) tells nothing.
+    let above = dir.parent().and_then(&device);
+    device(dir)
+        .zip(above)
+        .is_some_and(|(own, above)| own != above)
 }
 
 /// The key prefix every path under `dir` starts with: its key and a separator.
@@ -406,6 +409,7 @@ mod tests {
         assert!(!is_mount(
             &std::env::temp_dir().join("no such folder/at all")
         ));
+        assert!(!is_mount(&std::env::temp_dir().join("no such folder")));
     }
 
     /// With the folder above the drives in the list, a drive taken out leaves no folder behind:
@@ -422,14 +426,18 @@ mod tests {
         ];
         let id = |path: String| pathcodec::key(Path::new(&path));
         for (root, here, gone) in places {
+            // As [`ReachBuilder::walked`], whatever is mounted on this computer.
+            let walked = |b: &mut ReachBuilder, dir: &Path| {
+                b.walked_near_drives(dir_prefix(dir), dir == Path::new(here));
+            };
             let mut b = ReachBuilder::default();
             b.root(Path::new(root));
             for dir in Path::new(here).ancestors() {
                 if dir.starts_with(root) {
-                    b.walked(dir);
+                    walked(&mut b, dir);
                 }
             }
-            b.walked(&Path::new(here).join("Album"));
+            walked(&mut b, &Path::new(here).join("Album"));
             let mut r = b.finish();
             let away = id(format!("{gone}/Album/a.mp3"));
             assert!(!r.vouches_gone(&away), "{root}");
@@ -443,7 +451,7 @@ mod tests {
             // The drive itself in the list: found by its own folder, as ever.
             let mut b = ReachBuilder::default();
             b.root(Path::new(here));
-            b.walked(Path::new(here));
+            walked(&mut b, Path::new(here));
             assert!(b.finish().vouches_gone(&id(format!("{here}/Other/a.mp3"))));
         }
         // A share mounted higher than drives are: a folder deleted on it was deleted.
