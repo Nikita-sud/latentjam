@@ -25,10 +25,13 @@
 //! (`lj_backup::device::recover`); the window says once, at the start, which way it went and which
 //! files changed since stay as they are, with where their other versions were kept.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use iced::Task;
 use lj_backup::device::{LeftRestore, Recovered};
@@ -191,13 +194,214 @@ fn open_to_read(path: &Path) -> Option<FileTargetFile> {
     std::fs::File::open(path).and_then(FileTargetFile::new).ok()
 }
 
-/// Whether every one of `records` finds the track at `path` whole.
-fn all_whole(tr: &TagRecovery, records: &[&JournalRecord], path: Option<&Path>) -> bool {
-    let track = path.and_then(open_to_read);
+/// Whether every one of `records` finds the track at `path` whole. `read` hears of each piece of
+/// it that was read.
+fn all_whole(
+    tr: &TagRecovery,
+    records: &[&JournalRecord],
+    path: Option<&Path>,
+    read: &Progress,
+) -> bool {
+    let track = path
+        .and_then(open_to_read)
+        .map(|track| Followed { track, read });
     records.iter().all(|r| {
         tr.condition(r, track.as_ref().map(|t| t as &dyn RandomAccessSource))
             == TrackCondition::Whole
     })
+}
+
+/// How long the drive of a waiting file may give no answer: until a file is opened, and from one
+/// piece of it to the next. A sleeping disk, here or behind a share, takes some 10 seconds to
+/// spin up; this is three times as long. A look at a big file on a slow share takes as long as it
+/// needs while pieces of it come.
+const NO_ANSWER: Duration = Duration::from_secs(30);
+
+/// The most read at once, so that each step of a slow drive is seen: far below what the slowest
+/// one gives in [`NO_ANSWER`].
+const PIECE: usize = 64 * 1024;
+
+/// Counts the pieces read of a file.
+#[derive(Clone, Default)]
+struct Progress(Arc<AtomicU64>);
+
+impl Progress {
+    fn step(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn steps(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// A track whose reads are counted.
+struct Followed<'a> {
+    track: FileTargetFile,
+    read: &'a Progress,
+}
+
+impl RandomAccessSource for Followed<'_> {
+    fn len(&self) -> u64 {
+        self.track.len()
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let mut at = offset;
+        for piece in buf.chunks_mut(PIECE) {
+            self.track.read_at(at, piece)?;
+            at += piece.len() as u64;
+            self.read.step();
+        }
+        Ok(())
+    }
+}
+
+/// The files whose drives were asked something and have not answered yet, each with whether its
+/// answer has been given up.
+#[derive(Default)]
+struct Out {
+    files: Mutex<BTreeMap<PathBuf, Arc<AtomicBool>>>,
+    changed: Condvar,
+}
+
+impl Out {
+    fn files(&self) -> MutexGuard<'_, BTreeMap<PathBuf, Arc<AtomicBool>>> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `path` put on the list. While another waits for its answer this waits too, no longer than
+    /// that one; `None` once that answer has been given up and is still out.
+    fn ask(&'static self, path: &Path) -> Option<Asked> {
+        let mut files = self.files();
+        while let Some(given_up) = files.get(path) {
+            if given_up.load(Ordering::Relaxed) {
+                return None;
+            }
+            files = (self.changed.wait(files)).unwrap_or_else(PoisonError::into_inner);
+        }
+        let given_up = Arc::new(AtomicBool::new(false));
+        files.insert(path.to_path_buf(), given_up.clone());
+        Some(Asked {
+            out: self,
+            path: path.to_path_buf(),
+            given_up,
+        })
+    }
+
+    fn give_up(&self, given_up: &AtomicBool) {
+        let _files = self.files();
+        given_up.store(true, Ordering::Relaxed);
+        self.changed.notify_all();
+    }
+}
+
+/// Taken off the list however the asking ends.
+struct Asked {
+    out: &'static Out,
+    path: PathBuf,
+    given_up: Arc<AtomicBool>,
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        self.out.files().remove(&self.path);
+        self.out.changed.notify_all();
+    }
+}
+
+/// What `wait` brings, waited for again as long as something was read (`read`) in each wait.
+fn wait_while_read<T>(
+    read: &Progress,
+    mut wait: impl FnMut() -> Result<T, RecvTimeoutError>,
+) -> Option<T> {
+    let mut steps = 0;
+    loop {
+        match wait() {
+            Ok(answer) => return Some(answer),
+            Err(RecvTimeoutError::Timeout) if read.steps() != steps => steps = read.steps(),
+            Err(_) => return None,
+        }
+    }
+}
+
+/// How a waiting file is asked anything before [`store`] is taken. (A test has its own.)
+#[derive(Clone)]
+struct Drives {
+    no_answer: Duration,
+    out: &'static Out,
+    look: Arc<LookAt>,
+    touch: Arc<dyn Fn(&Path) + Send + Sync>,
+}
+
+type LookAt =
+    dyn Fn(&TagRecovery, &[JournalRecord], Option<&Path>, &Progress) -> Look + Send + Sync;
+
+impl Drives {
+    fn real() -> Drives {
+        static OUT: Out = Out {
+            files: Mutex::new(BTreeMap::new()),
+            changed: Condvar::new(),
+        };
+        Drives {
+            no_answer: NO_ANSWER,
+            out: &OUT,
+            look: Arc::new(look),
+            touch: Arc::new(touch),
+        }
+    }
+
+    /// What `ask` finds out about the file at `path`; `None` when its drive does not answer. It is
+    /// asked on a thread of its own, which is left alone then: it may never end. While that one is
+    /// out the file is not asked again, so there is one such thread a file at most, and what it still
+    /// says goes to no one.
+    fn answer<T: Send + 'static>(
+        &self,
+        path: &Path,
+        ask: impl FnOnce(&Progress) -> T + Send + 'static,
+    ) -> Option<T> {
+        let asked = self.out.ask(path)?;
+        let given_up = Arc::clone(&asked.given_up);
+        let read = Progress::default();
+        let (tx, rx) = channel();
+        std::thread::spawn({
+            let read = read.clone();
+            move || {
+                let answer = ask(&read);
+                // Before the answer is heard: the file may be asked again at once.
+                drop(asked);
+                let _ = tx.send(answer);
+            }
+        });
+        let answer = wait_while_read(&read, || rx.recv_timeout(self.no_answer));
+        if answer.is_none() {
+            self.out.give_up(&given_up);
+            eprintln!("[tags] no answer from the drive of {}", path.display());
+        }
+        answer
+    }
+
+    /// The look at `path`; one that says nothing when its drive does not answer.
+    fn look(&self, recovery: &Path, records: &[JournalRecord], path: Option<&Path>) -> Look {
+        let (look, recovery) = (Arc::clone(&self.look), recovery.to_path_buf());
+        let (records, at) = (records.to_vec(), path.map(Path::to_path_buf));
+        let ask = move |read: &Progress| {
+            let dir = FileRecoveryDirectory::new(&recovery);
+            look(&TagRecovery::new(&dir, None), &records, at.as_deref(), read)
+        };
+        match path {
+            Some(path) => self.answer(path, ask).unwrap_or_default(),
+            // No file to look at, only the journal's own folder.
+            None => ask(&Progress::default()),
+        }
+    }
+
+    /// Whether the drive of the file at `path` answers, whatever it says. For a Finish or a Forget,
+    /// before it takes [`store`]: a drive that does not then holds up neither a save of a file on
+    /// another drive nor the end of the program.
+    fn answers(&self, path: &Path) -> bool {
+        let (touch, at) = (Arc::clone(&self.touch), path.to_path_buf());
+        self.answer(path, move |_| touch(&at)).is_some()
+    }
 }
 
 /// Where `record`'s file is: the path its record kept, else the library's. A record keeps text, in
@@ -226,10 +430,10 @@ struct Look {
     whole: bool,
 }
 
-/// Looks at the file at `path`, which `records` name. Waits as long as its drive does: never
-/// under [`store`].
-fn look(tr: &TagRecovery, records: &[JournalRecord], path: Option<&Path>) -> Look {
-    let whole = all_whole(tr, &records.iter().collect::<Vec<_>>(), path);
+/// Looks at the file at `path`, which `records` name. Waits as long as its drive does: only
+/// through [`Drives::look`], and never under [`store`].
+fn look(tr: &TagRecovery, records: &[JournalRecord], path: Option<&Path>, read: &Progress) -> Look {
+    let whole = all_whole(tr, &records.iter().collect::<Vec<_>>(), path, read);
     let there = path.and_then(|path| match std::fs::metadata(path) {
         Ok(_) => Some(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Some(false),
@@ -240,20 +444,18 @@ fn look(tr: &TagRecovery, records: &[JournalRecord], path: Option<&Path>) -> Loo
 
 /// Reads the open records (TagWriteCoordinator.kt:334 `refreshRecovery`): first the sweep of
 /// what finished saves left, when nothing is being saved, then a read-only look at each waiting
-/// file at the path its record kept, else at the library's (`paths`).
+/// file at the path its record kept, else at the library's (`paths`). Of a file whose drive does not
+/// answer it says only that a save waits.
 pub fn read(recovery: &Path, sweep: bool, paths: &HashMap<String, PathBuf>) -> Read {
-    read_looking(recovery, sweep, paths, &look)
+    read_asking(recovery, sweep, paths, &Drives::real())
 }
 
-/// How [`read_looking`] looks at a file: [`look`], but in a test.
-type LookAt<'a> = dyn Fn(&TagRecovery, &[JournalRecord], Option<&Path>) -> Look + 'a;
-
 /// [`read`], with how a file is looked at.
-fn read_looking(
+fn read_asking(
     recovery: &Path,
     mut sweep: bool,
     paths: &HashMap<String, PathBuf>,
-    look: &LookAt<'_>,
+    drives: &Drives,
 ) -> Read {
     if !recovery.is_dir() {
         return Read {
@@ -299,16 +501,14 @@ fn read_looking(
         }
         for (target, same) in open {
             let path = path_of(&same[0], paths);
-            let seen = look(&tr, &same, path.as_deref());
+            let seen = drives.look(recovery, &same, path.as_deref());
             looks.insert(target, (same, seen));
         }
     }
 }
 
-/// Returns once the drive of the file at `path` has answered, whatever it says. For a Finish or
-/// a Forget, before it takes [`store`]: a drive that does not answer then holds up only them, and
-/// no save of a file on another drive.
-fn wait_for_answer(path: &Path) {
+/// Reads one byte of the file at `path`: returns once its drive has answered, whatever it says.
+fn touch(path: &Path) {
     // Asked before it is opened: opening a pipe would wait for its other end.
     if std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
         let _ = std::fs::File::open(path).and_then(|mut f| io::Read::read(&mut f, &mut [0]));
@@ -393,29 +593,28 @@ fn finish_key(recovery: &Path, key: &str, path: &Path, settle: bool) -> Finished
 
 /// "Finish now": every waiting file, one at a time, under the lock, then the sweep
 /// (TagWriteCoordinator.kt `enqueueRecovery`, `complete`). Once `stop` says so no further file is
-/// begun: those left wait on.
+/// begun: those left wait on, and so does one whose drive does not answer.
 pub fn finish_until(
     recovery: &Path,
     files: &[(String, PathBuf)],
     stop: &dyn Fn() -> bool,
 ) -> Vec<(String, Finished)> {
-    finish_looking(recovery, files, stop, &wait_for_answer)
+    finish_asking(recovery, files, stop, &Drives::real())
 }
 
 /// [`finish_until`], with what each file is asked before the lock is taken.
-fn finish_looking(
+fn finish_asking(
     recovery: &Path,
     files: &[(String, PathBuf)],
     stop: &dyn Fn() -> bool,
-    ask: &dyn Fn(&Path),
+    drives: &Drives,
 ) -> Vec<(String, Finished)> {
     let out = files
         .iter()
         .map(|(key, path)| {
-            if stop() {
+            if stop() || !drives.answers(path) {
                 return (key.clone(), Finished::Waiting);
             }
-            ask(path);
             let _lock = store();
             (key.clone(), recover_key(recovery, key, path))
         })
@@ -441,7 +640,7 @@ pub enum Forgot {
     /// A whole copy of the song was put beside the file at this path, then the records closed.
     Kept(PathBuf),
     /// Nothing was given up: the file may be torn and the whole copy its save kept could not be
-    /// put beside it, or the file is not there to tell.
+    /// put beside it, or the file is not there to tell, or its drive does not answer.
     NotForgotten,
 }
 
@@ -452,13 +651,13 @@ pub enum Forgot {
 /// bytes, else the new file) is put beside it under a free name, forced and read back, before
 /// anything is deleted.
 pub fn forget(recovery: &Path, key: &str, path: Option<&Path>) -> Forgot {
-    forget_looking(recovery, key, path, &wait_for_answer)
+    forget_asking(recovery, key, path, &Drives::real())
 }
 
 /// [`forget`], with what the file is asked before the lock is taken.
-fn forget_looking(recovery: &Path, key: &str, path: Option<&Path>, ask: &dyn Fn(&Path)) -> Forgot {
-    if let Some(path) = path {
-        ask(path);
+fn forget_asking(recovery: &Path, key: &str, path: Option<&Path>, drives: &Drives) -> Forgot {
+    if path.is_some_and(|path| !drives.answers(path)) {
+        return Forgot::NotForgotten;
     }
     let _lock = store();
     let dir = FileRecoveryDirectory::new(recovery);
@@ -478,7 +677,8 @@ fn forget_looking(recovery: &Path, key: &str, path: Option<&Path>, ask: &dyn Fn(
     if records.is_empty() {
         return Forgot::Forgotten;
     }
-    if !all_whole(&tr, &records.iter().collect::<Vec<_>>(), path) {
+    let now = &records.iter().collect::<Vec<_>>();
+    if !all_whole(&tr, now, path, &Progress::default()) {
         if let Some(path) = path {
             let finished = recover_key(recovery, key, path);
             if finished.finished() {
