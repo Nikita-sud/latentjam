@@ -40,7 +40,7 @@ internal class IosAppPermissions : AppPermissions {
 
     override fun backgroundAnalysisNeedsNotifications() = Unit
 
-    override fun resolveNotificationPrompt() = Unit
+    override fun resolveNotificationPrompt(systemAsked: Boolean) = Unit
 
     override fun cancelNotificationPrompt() = Unit
 

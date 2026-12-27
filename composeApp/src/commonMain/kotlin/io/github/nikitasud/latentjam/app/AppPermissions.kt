@@ -85,8 +85,11 @@ interface AppPermissions {
     /** Signals that current background analysis can benefit from progress notifications. */
     fun backgroundAnalysisNeedsNotifications()
 
-    /** Records the user's response to our rationale so future scans do not nag them. */
-    fun resolveNotificationPrompt()
+    /**
+     * Records the user's response to our rationale so future scans do not nag them. [systemAsked]: the system's own
+     * question follows; without it nothing was refused, and Settings does not call the notifications blocked.
+     */
+    fun resolveNotificationPrompt(systemAsked: Boolean = false)
 
     /** Clears a transient request when the analysis that caused it has stopped. */
     fun cancelNotificationPrompt()

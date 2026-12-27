@@ -356,7 +356,7 @@ private fun ContextualNotificationPermissionRequest(permissions: AppPermissions)
     if (!pending) return
 
     AppAlertDialog(
-        onDismissRequest = permissions::resolveNotificationPrompt,
+        onDismissRequest = { permissions.resolveNotificationPrompt() },
         title = { Text(stringResource(Res.string.permission_notifications_title)) },
         text = { DialogText(stringResource(Res.string.permission_notifications_rationale)) },
         confirmButton = {
@@ -364,7 +364,7 @@ private fun ContextualNotificationPermissionRequest(permissions: AppPermissions)
                 onClick = {
                     // Resolve first so an Activity recreation while the system sheet is open does
                     // not launch a second request. A denial is non-blocking and never re-prompted.
-                    permissions.resolveNotificationPrompt()
+                    permissions.resolveNotificationPrompt(systemAsked = true)
                     launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
             ) {
@@ -372,7 +372,7 @@ private fun ContextualNotificationPermissionRequest(permissions: AppPermissions)
             }
         },
         dismissButton = {
-            TextButton(onClick = permissions::resolveNotificationPrompt) {
+            TextButton(onClick = { permissions.resolveNotificationPrompt() }) {
                 Text(stringResource(Res.string.permission_not_now))
             }
         },

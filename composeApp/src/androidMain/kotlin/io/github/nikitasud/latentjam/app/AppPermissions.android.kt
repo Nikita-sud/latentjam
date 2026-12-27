@@ -53,11 +53,15 @@ internal class AndroidAppPermissions(private val context: Context) : AppPermissi
     override fun backgroundAnalysisNeedsNotifications() {
         refresh()
         if (mutableNotificationStatus.value != AppPermissionStatus.NOT_DETERMINED) return
+        if (preferences.getBoolean(KEY_NOTIFICATION_PROMPT_RESOLVED, false)) return
         mutableNotificationPromptPending.value = true
     }
 
-    override fun resolveNotificationPrompt() {
-        preferences.edit().putBoolean(KEY_NOTIFICATION_PROMPT_RESOLVED, true).apply()
+    override fun resolveNotificationPrompt(systemAsked: Boolean) {
+        preferences.edit()
+            .putBoolean(KEY_NOTIFICATION_PROMPT_RESOLVED, true)
+            .putBoolean(KEY_NOTIFICATION_ASKED, systemAsked)
+            .apply()
         mutableNotificationPromptPending.value = false
         refresh()
     }
@@ -137,7 +141,11 @@ internal class AndroidAppPermissions(private val context: Context) : AppPermissi
             granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED,
-            requestResolved = preferences.getBoolean(KEY_NOTIFICATION_PROMPT_RESOLVED, false),
+            // An answer stored before the two were told apart counts as asked.
+            requestResolved = preferences.getBoolean(
+                KEY_NOTIFICATION_ASKED,
+                preferences.getBoolean(KEY_NOTIFICATION_PROMPT_RESOLVED, false),
+            ),
         )
     }
 
@@ -153,6 +161,7 @@ internal class AndroidAppPermissions(private val context: Context) : AppPermissi
         const val PREFERENCES_FILE = "permission_state"
         const val KEY_AUDIO_REQUESTED = "audio_permission_requested"
         const val KEY_NOTIFICATION_PROMPT_RESOLVED = "notification_prompt_resolved"
+        const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
     }
 }
 
