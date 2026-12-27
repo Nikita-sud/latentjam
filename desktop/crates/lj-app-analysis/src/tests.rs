@@ -2649,8 +2649,9 @@ fn songs_whose_tags_were_saved_keep_their_analysis() {
     save_tags(&data.0, &mut tracks[3], 102, 9);
     let hidden = ["hidden.mp3"];
     let m = run_one(&job(&data.0, &tracks, &hidden, true), &seen);
-    assert_eq!(planned(&m), (3, 2, vec![bad.clone()], 0, 0));
-    assert_eq!(seen.started.lock().unwrap().len(), started);
+    // Only the one that failed is tried again.
+    assert_eq!(planned(&m), (3, 2, vec![], 1, 0));
+    assert_eq!(seen.started.lock().unwrap().len(), started + 1);
     assert_eq!(row(&data.0, &tracks[0]), read_again(&before[0]));
     assert_eq!(row(&data.0, &tracks[1]), read_again(&before[1]));
 
@@ -2659,7 +2660,7 @@ fn songs_whose_tags_were_saved_keep_their_analysis() {
     save_tags(&data.0, &mut tracks[3], 103, 11);
     let m = run_one(&job(&data.0, &tracks, &[], true), &seen);
     assert_eq!(planned(&m), (4, 3, vec![bad], 0, 0));
-    assert_eq!(seen.started.lock().unwrap().len(), started);
+    assert_eq!(seen.started.lock().unwrap().len(), started + 1);
 }
 
 #[test]

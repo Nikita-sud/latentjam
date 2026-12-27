@@ -39,6 +39,22 @@ fn memory_caps_the_worker_count() {
     }
 }
 
+#[test]
+fn a_file_written_while_it_was_analysed_leaves_no_result() {
+    let at = |size, mtime_ms| Some(Revision { size, mtime_ms });
+    let invalid = || Err(AudioError::Invalid("broken".into()));
+    let kept = |r: &Result<Vec<f32>, AudioError>| !matches!(r, Err(AudioError::Unavailable { .. }));
+    for result in [Ok(vec![1.0]), invalid()] {
+        assert_eq!(of_one_file(result.clone(), at(1, 1), at(1, 1)), result);
+        assert_eq!(of_one_file(result.clone(), None, None), result);
+        for after in [at(2, 1), at(1, 2), None] {
+            assert!(!kept(&of_one_file(result.clone(), at(1, 1), after)));
+        }
+    }
+    let backend = Err(AudioError::Backend("width".into()));
+    assert_eq!(of_one_file(backend.clone(), at(1, 1), at(2, 2)), backend);
+}
+
 fn models() -> Option<Models> {
     let dir = crate::assets::models_dir();
     match Models::load(&dir) {

@@ -396,6 +396,20 @@ impl HistoryRecorder {
         }
     }
 
+    /// The tracks that merged copies among `ids` were put into, those not among them.
+    pub(crate) fn kept_for(&self, ids: &HashSet<TrackId>) -> Vec<TrackId> {
+        let path = self.data_dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE);
+        let bytes = std::fs::read(path).unwrap_or_default();
+        if bytes.is_empty() {
+            return Vec::new();
+        }
+        let merges = lj_backup::merges::decode(Some(&String::from_utf8_lossy(&bytes)));
+        (ids.iter())
+            .map(|id| TrackId(merges.survivor(&id.0)))
+            .filter(|id| !ids.contains(id))
+            .collect()
+    }
+
     /// `event` as the log takes it: under the track a duplicate merge put its own into.
     fn as_written(&self, event: ListenEvent) -> ListenEvent {
         let written = self.written_as(event.track_id.as_str());
@@ -1475,6 +1489,25 @@ mod tests {
         let recorder = HistoryRecorder::in_directory(&dir);
         assert_eq!(ids(&recorder), ["a"]);
         assert!(!dir.join(HELD_LISTENS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SMART is not to add the song kept for a copy that still stands in the queue.
+    #[test]
+    fn the_kept_song_of_a_queued_copy_is_told() {
+        let dir = scratch("kept-for");
+        let recorder = HistoryRecorder::in_directory(&dir);
+        let queued = |ids: &[&str]| ids.iter().map(|id| TrackId((*id).into())).collect();
+        assert!(recorder.kept_for(&queued(&["a", "x"])).is_empty());
+        let merges = [("a".into(), "b".into()), ("b".into(), "c".into())];
+        let merges = lj_backup::merges::remember(None, &merges);
+        std::fs::write(dir.join(lj_backup::merges::DUPLICATE_MERGES_FILE), merges).unwrap();
+        assert_eq!(
+            recorder.kept_for(&queued(&["a", "x"])),
+            [TrackId("c".into())]
+        );
+        assert!(recorder.kept_for(&queued(&["a", "c"])).is_empty());
+        assert!(recorder.kept_for(&queued(&["x"])).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

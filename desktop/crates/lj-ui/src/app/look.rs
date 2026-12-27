@@ -298,7 +298,7 @@ impl App {
         if self.has_no_picture(key) {
             return None;
         }
-        let path = match self.playing_song() {
+        let path = match self.playing_standing() {
             Some(i) => self.lib.core[i].path.clone(),
             None => self.ps.track.as_ref()?.file()?,
         };

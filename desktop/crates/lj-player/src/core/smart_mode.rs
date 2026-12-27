@@ -582,7 +582,11 @@ impl PlayerCore {
             .filter(|t| !is_temporary_track_id(&t.id.0))
             .map(|t| t.id.clone())
             .collect();
-        let queued: HashSet<TrackId> = queue.iter().map(|t| t.id.clone()).collect();
+        let mut queued: HashSet<TrackId> = queue.iter().map(|t| t.id.clone()).collect();
+        // A merged copy still in the queue is the kept song: not the same recording twice.
+        if let Some(history) = &self.history {
+            queued.extend(history.kept_for(&queued));
+        }
         let continuation_ids = &self.smart.continuation_ids;
         let may_continue = smart_may_continue(size, index, |i| {
             queue

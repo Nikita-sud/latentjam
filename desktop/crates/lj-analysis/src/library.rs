@@ -437,11 +437,10 @@ impl Library {
         self.revision
     }
 
-    /// Keeps the sound vector, the energy and the remembered failure of `track` (`carryOverAudio`)
-    /// when they were made under one of the source revisions `earlier`, which had the same sound:
+    /// Keeps the sound vector and the energy of `track` (`carryOverAudio`) when they were made under one of the source revisions `earlier`, which had the same sound:
     /// they are recorded under the one the track has now, the rows themselves untouched. Anything
-    /// else the identity holds must be as it was. Whether any was; the next
-    /// [`synchronize`](Self::synchronize) saves it.
+    /// else the identity holds must be as it was. A remembered failure is not kept: the file is
+    /// tried once more. Whether any was; the next [`synchronize`](Self::synchronize) saves it.
     pub fn carry_over(&mut self, track: &Track, earlier: &[String]) -> bool {
         let carries = |kept: &IdentityDigests, identity: fn(&Track) -> String| {
             kept.contains(&track.id)
@@ -456,7 +455,6 @@ impl Library {
         };
         let vector = self.audio.contains(&track.id)
             && carries(&self.audio_identities, Track::audio_vector_identity);
-        let failure = carries(&self.failures, Track::audio_failure_identity);
         if vector {
             self.audio_identities
                 .put(&track.id, &track.audio_vector_identity());
@@ -469,12 +467,8 @@ impl Library {
                 self.energies_dirty = true;
             }
         }
-        if failure {
-            self.failures
-                .put(&track.id, &track.audio_failure_identity());
-        }
-        self.audio_dirty |= vector || failure;
-        vector || failure
+        self.audio_dirty |= vector;
+        vector
     }
 
     /// Reconciles the tables with the library (`synchronizeLibrary`): rows of a changed file or of

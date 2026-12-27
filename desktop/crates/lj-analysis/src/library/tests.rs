@@ -584,10 +584,12 @@ fn what_was_made_of_a_file_is_kept_under_its_revision_after_a_tag_save() {
     };
     assert!(!lib.carry_over(&longer, &earlier));
     assert!(!lib.unsaved());
-    for t in &saved {
+    for t in &saved[..2] {
         assert!(lib.carry_over(t, &earlier), "{}", t.id);
         assert!(!lib.carry_over(t, &earlier), "{}: once", t.id);
     }
+    // One that failed is tried again.
+    assert!(!lib.carry_over(&saved[2], &earlier));
     assert_eq!(lib.synchronize(&saved, true, None).unwrap(), 0);
     assert!(!lib.unsaved());
     // The rows are the same to the bit.
@@ -596,9 +598,11 @@ fn what_was_made_of_a_file_is_kept_under_its_revision_after_a_tag_save() {
 
     let mut lib = Library::open_dir(dir.path());
     assert_eq!(lib.synchronize(&saved, true, None).unwrap(), 0);
-    assert!(lib.plan(&saved).to_embed.is_empty());
+    let again: Vec<String> = (lib.plan(&saved).to_embed.iter())
+        .map(|t| t.id.clone())
+        .collect();
+    assert_eq!(again, ["bad"]);
     assert_eq!((lib.energy("a"), lib.energy("b")), (Some(0.25), Some(0.5)));
-    assert_eq!(lib.failed_ids(), ["bad"]);
     // The file as it was is another one now.
     assert_eq!(lib.synchronize(&ts, true, None).unwrap(), 2);
 }

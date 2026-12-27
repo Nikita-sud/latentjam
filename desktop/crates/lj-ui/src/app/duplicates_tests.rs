@@ -2414,6 +2414,9 @@ fn a_merged_copy_that_still_plays_is_the_kept_song() {
     assert_eq!(a.playing_song(), None);
     assert_eq!(a.playing_standing(), a.lib.by_id.get(&kept).copied());
     assert!(a.foryou_inputs().excluded.contains(&kept));
+    // Its cover too: its own file may have gone to the Trash.
+    let song = a.lib.by_id[&kept];
+    assert_eq!(a.playing_key(), Some(a.lib.songs[song].key));
     // The artist under the title leads to the page, as for any song.
     let (body, white) = (crate::theme::BODY, iced::Color::WHITE);
     let artist = (0..60).any(|y| {

@@ -30,6 +30,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use lj_core::tag_saves::Revision;
+
 use crate::assets;
 use crate::audio::{AudioError, AudioModel, Stopped, TrackWindows, AUDIO_MODEL_VERSION};
 use crate::audio::{SAMPLE_RATE, WINDOW_SAMPLES};
@@ -567,6 +569,23 @@ fn coordinate(
     p.current.clear();
 }
 
+/// What a track came to, when its file was the same from the first window to after the last. One
+/// written meanwhile (its tags are saved, and the sound moves within the file) gave windows of
+/// neither the old file nor the new: it is analysed again, and nothing is remembered of it.
+fn of_one_file(
+    result: Result<Vec<f32>, AudioError>,
+    before: Option<Revision>,
+    after: Option<Revision>,
+) -> Result<Vec<f32>, AudioError> {
+    match result {
+        Ok(_) | Err(AudioError::Invalid(_)) if before != after => Err(AudioError::Unavailable {
+            detail: "the file changed while it was analysed".into(),
+            track_local: false,
+        }),
+        same => same,
+    }
+}
+
 fn work(
     worker: usize,
     shared: &Shared,
@@ -585,6 +604,7 @@ fn work(
         let Some(path) = track.path.clone() else {
             continue;
         };
+        let before = Revision::of(&path);
         if let Some(o) = &opts.observer {
             (o.0)(TrackEvent::Started(&track.id));
         }
@@ -627,6 +647,7 @@ fn work(
                 ))
             }
         };
+        let result = of_one_file(result, before, Revision::of(&path));
         if tx
             .send(Message::Finished(Box::new((track, result))))
             .is_err()

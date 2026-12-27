@@ -12,10 +12,10 @@
 //!
 //! A line says what was true of two states of one file and stays true, so none is taken out when
 //! it has been used: the analysis process and the player read the file each in its own time, and
-//! neither writes it. Past [`MAX_BYTES`] the oldest go. A line lost, damaged or never written
+//! neither writes it. Past [`MAX_BYTES`] the beginnings of ended saves go, then the oldest. A line lost, damaged or never written
 //! costs one more analysis; one that is no longer of use names a state the file does not have.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -27,9 +27,10 @@ use crate::atomic_file;
 /// The file's name in the data folder.
 pub const FILE_NAME: &str = "tag-saves.txt";
 
-/// Past it the older half goes: what stays holds some 17,000 saves of two lines, 500 bytes for a
-/// path of 100 letters, more than the songs one edit is made to.
-pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Past it the file is made shorter ([`TagSaves::shorten`]). It holds one edit of a very large
+/// library: the line of an ended save is some 250 bytes for a path of 100 letters, 450 where a
+/// letter takes two bytes, so 70,000 of the longer ones.
+pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 const BEGUN: &str = "begun-v1";
 const SAVED: &str = "saved-v1";
@@ -158,7 +159,7 @@ impl TagSaves {
             let length = file.metadata()?.len();
             drop(file);
             if length > MAX_BYTES {
-                self.drop_older_half()?;
+                self.shorten()?;
             }
             Ok(())
         };
@@ -167,8 +168,26 @@ impl TagSaves {
         }
     }
 
-    fn drop_older_half(&self) -> io::Result<()> {
-        let text = self.text()?;
+    /// Leaves out each `begun` line that another of its song follows, which nobody reads again,
+    /// and, where that is not enough, the older half.
+    fn shorten(&self) -> io::Result<()> {
+        let whole = self.text()?;
+        let mut followed = HashSet::new();
+        let mut lines: Vec<&str> = Vec::new();
+        for line in whole.lines().rev() {
+            let id = line.rsplit('|').next().unwrap_or_default();
+            if followed.insert(id) || !line.starts_with(BEGUN) {
+                lines.push(line);
+            }
+        }
+        let mut text = String::with_capacity(whole.len());
+        for line in lines.iter().rev() {
+            text.push_str(line);
+            text.push('\n');
+        }
+        if (text.len() as u64) < MAX_BYTES / 4 * 3 {
+            return atomic_file::write(&self.path, text.as_bytes());
+        }
         let half = text.len() / 2;
         // By bytes: the middle may fall into a letter of a damaged line.
         let cut = text.as_bytes()[half..].iter().position(|b| *b == b'\n');
@@ -336,6 +355,33 @@ mod tests {
         let noted = saves.read();
         assert_eq!(noted.before("new", at(2, 2)), [at(1, 1)]);
         assert_eq!(noted.0.len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// One edit of very many songs: none is forgotten for the lines of saves that ended.
+    #[test]
+    fn the_beginnings_of_ended_saves_go_before_any_save_does() {
+        let dir = temp_dir("tag-saves-many");
+        let saves = TagSaves::in_dir(&dir);
+        let path = dir.join(FILE_NAME);
+        let mut text = String::new();
+        let mut songs = 0;
+        while text.len() as u64 <= MAX_BYTES {
+            let id = hex(&format!("{songs:0>200}"));
+            text += &format!("{BEGUN}|1:1|{id}\n{SAVED}|1:1|2:2|{id}\n");
+            songs += 1;
+        }
+        fs::write(&path, text).unwrap();
+        saves.begin("open", at(1, 1));
+        let length = fs::metadata(&path).unwrap().len();
+        assert!(length < MAX_BYTES * 3 / 5, "{length}");
+        let noted = saves.read();
+        assert_eq!(noted.0.len(), songs + 1);
+        for song in [0, songs - 1] {
+            let id = format!("{song:0>200}");
+            assert_eq!(noted.before(&id, at(2, 2)), [at(1, 1)]);
+        }
+        assert_eq!(noted.open("open"), Some(at(1, 1)));
         let _ = fs::remove_dir_all(&dir);
     }
 

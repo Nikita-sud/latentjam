@@ -1296,9 +1296,9 @@ impl App {
         let id = self.ps.track.as_ref().map(|t| t.id.0.clone());
         let known = match &id {
             None => true,
-            Some(id) => match self.lib.by_id.get(id) {
+            Some(id) => match self.standing_song(id) {
                 None => true,
-                Some(&i) => {
+                Some(i) => {
                     let key = self.lib.songs[i].key;
                     self.has_no_picture(key) || self.seeds.contains_key(&key)
                 }
@@ -1320,7 +1320,7 @@ impl App {
             // Not known yet: keep the old colour until the cover answers.
             None => {
                 if let Some(t) = &self.ps.track {
-                    if let Some(&i) = self.lib.by_id.get(&t.id.0) {
+                    if let Some(i) = self.standing_song(&t.id.0) {
                         let key = self.lib.songs[i].key;
                         let path = self.lib.core[i].path.clone();
                         let thumb = self.thumb_key(key, BAR_COVER.0, BAR_COVER.1);
@@ -1355,10 +1355,11 @@ impl App {
         Some(seed.map(|[r, g, b]| rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32)))
     }
 
-    /// The playing track's file key.
+    /// The playing track's file key; of a merged copy, whose own file may be gone, the kept
+    /// song's.
     pub fn playing_key(&self) -> Option<FileKey> {
         let t = self.ps.track.as_ref()?;
-        if let Some(&i) = self.lib.by_id.get(&t.id.0) {
+        if let Some(i) = self.standing_song(&t.id.0) {
             return Some(self.lib.songs[i].key);
         }
         let uri = t.audio_uri.as_deref()?;
@@ -1403,7 +1404,7 @@ impl App {
     /// The playing track's cover at a size, when it is ready.
     pub fn playing_thumb(&self, (side, radius): (f32, f32)) -> Option<iced::widget::image::Handle> {
         let t = self.ps.track.as_ref()?;
-        if let Some(i) = self.playing_song() {
+        if let Some(i) = self.playing_standing() {
             return self.thumb(i, (side, radius));
         }
         let key = self.playing_key()?;
