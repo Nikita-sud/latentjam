@@ -343,3 +343,89 @@ fn the_file_of_the_next_song_is_looked_at_on_the_measuring_thread() {
     assert_eq!(n.volumes().len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Gives the file another time, as a save does; what it was and what it is.
+fn touch(path: &Path, seconds: u64) -> (Revision, Revision) {
+    let old = Revision::of(path).unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000 + seconds);
+    file.set_modified(time).unwrap();
+    drop(file);
+    (old, Revision::of(path).unwrap())
+}
+
+/// Decoders that count the files opened.
+struct Counted(std::sync::atomic::AtomicUsize);
+
+impl DecoderFactory for Counted {
+    fn open(&self, path: &Path) -> lj_core::Result<Box<dyn lj_core::Decoder>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        lj_audio::AppDecoders.open(path)
+    }
+}
+
+#[test]
+fn a_song_whose_tags_were_saved_keeps_its_level() {
+    let dir = scratch("tag-saved");
+    let path = dir.join("loud.wav");
+    tone(&path, 2, 0.5, 2.0);
+    let t = track(&path, "a", 2.0);
+    let opened = Arc::new(Counted(Default::default()));
+    let opens = || opened.0.load(std::sync::atomic::Ordering::SeqCst);
+    let play = |n: &mut Normalizer| {
+        n.set_enabled(true);
+        n.step(None, None);
+        n.step(Some(&t), None);
+    };
+    let mut n = Normalizer::new(opened.clone(), Some(&dir));
+    play(&mut n);
+    assert!(n.settle(Duration::from_secs(20)));
+    n.step(Some(&t), None);
+    let level = n.volumes()[&t.id];
+    assert!(level < 0.5);
+    assert_eq!(opens(), 1);
+
+    // Two saves before it is looked at again, in this run and in the next.
+    let saves = TagSaves::in_dir(&dir);
+    for seconds in [1, 2] {
+        let (old, new) = touch(&path, seconds);
+        saves.saved("a", old, new);
+    }
+    let mut next = Normalizer::new(opened.clone(), Some(&dir));
+    for n in [&mut n, &mut next] {
+        play(n);
+        let now = n.volumes()[&t.id];
+        assert!((now - level).abs() < 0.001, "its level went: {now}");
+        assert!(n.settle(Duration::from_secs(20)));
+        n.step(Some(&t), None);
+        assert_eq!(n.status().phase, NormalizationPhase::Ready);
+        assert!((n.volumes()[&t.id] - level).abs() < 0.001);
+    }
+    assert_eq!(opens(), 1, "measured again");
+    // It was written down under the file as it is now.
+    let text = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+    assert_eq!(decode(&text)["a"].identity, audio_identity(&t));
+
+    // Changed by another program: the old level goes, and it is measured.
+    touch(&path, 3);
+    play(&mut n);
+    assert!(n.settle(Duration::from_secs(20)));
+    n.step(Some(&t), None);
+    assert_eq!(opens(), 2);
+    assert_eq!(n.status().phase, NormalizationPhase::Ready);
+    // One that cannot be measured any more plays at its own level.
+    std::fs::write(&path, b"not a wav").unwrap();
+    play(&mut n);
+    assert!(n.settle(Duration::from_secs(20)));
+    n.step(Some(&t), None);
+    assert!(n.volumes().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_row_read_and_written_again_stays_as_it_is() {
+    for hundredth in -7_000..=2_000 {
+        assert_eq!(hundredths(hundredth as f32 / 100.0), hundredth);
+    }
+    assert_eq!(hundredths(-9.876), -987);
+}

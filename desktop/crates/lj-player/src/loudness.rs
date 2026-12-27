@@ -10,9 +10,11 @@
 //!
 //! The scan decodes the file on a thread of its own, started at the first scan and then waiting
 //! on its channel (no timer, no polling); a scan no longer wanted (the track and the one after it
-//! changed) stops at its next chunk; each scan's end wakes the player ([`Normalizer::set_wake`]),
-//! which takes the result in at once. A failed scan is not tried again in this run. Files opened
-//! from outside the library play at their own level and are not measured.
+//! changed) stops at its next chunk. A file whose tags this program saved sounds as before: its
+//! measurement is kept, not made again ([`lj_core::tag_saves`]). Each scan's end wakes the player
+//! ([`Normalizer::set_wake`]), which takes the result in at once. A failed scan is not tried again
+//! in this run. Files opened from outside the library play at their own level and are not
+//! measured.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use lj_core::tag_saves::{Revision, TagSaves};
 use lj_core::{DecoderFactory, Wake};
 use lj_playback::loudness::{IntegratedLoudness, LoudnessScanLimits, NativeLoudnessMeter};
 use lj_playback::model::{TrackDescriptor, TrackId};
@@ -172,12 +175,15 @@ pub struct StoredLoudness {
 /// the same audio. The file's path, the track's length, and the file's size and modification
 /// time where the desktop's descriptor has no source revision.
 pub fn audio_identity(track: &TrackDescriptor) -> String {
-    let meta = track.file().and_then(|p| std::fs::metadata(p).ok());
-    let size = meta.as_ref().map(|m| m.len().to_string());
-    let modified = meta
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis().to_string());
+    identity_at(track, track.file().and_then(|p| Revision::of(&p)))
+}
+
+/// [`audio_identity`] with the track's file as `file` says.
+fn identity_at(track: &TrackDescriptor, file: Option<Revision>) -> String {
+    let size = file.map(|f| f.size.to_string());
+    let modified = file
+        .filter(|f| f.mtime_ms >= 0)
+        .map(|f| f.mtime_ms.to_string());
     let mut out = String::from("lj-r128");
     for field in [
         track.audio_uri.clone(),
@@ -230,9 +236,20 @@ fn row(id: &str, stored: &StoredLoudness) -> String {
         "{CACHE_VERSION}|{}|{}|{}|{}\n",
         hex(id),
         hex(&stored.identity),
-        (stored.loudness.lufs * 100.0) as i32,
-        (stored.loudness.true_peak_dbtp * 100.0) as i32,
+        hundredths(stored.loudness.lufs),
+        hundredths(stored.loudness.true_peak_dbtp),
     )
+}
+
+/// Cut toward zero; a value read from the file is the number it was read from, whatever the
+/// product comes to, so that a row written again and again stays as it is.
+fn hundredths(value: f32) -> i32 {
+    let near = (value * 100.0).round();
+    if near / 100.0 == value {
+        near as i32
+    } else {
+        (value * 100.0) as i32
+    }
 }
 
 /// The measurements as the file holds them, one per line (`encodeTrackLoudness`). Invalid ones are
@@ -276,16 +293,35 @@ enum Work {
 /// What it answers.
 enum News {
     Looked(Seen),
+    /// The measurement of the song made under this identity is of another sound than its file has
+    /// now.
+    Outdated {
+        id: TrackId,
+        identity: String,
+    },
     Done(Done),
 }
 
 /// One scan.
 struct Job {
     attempt: String,
-    id: TrackId,
+    track: TrackDescriptor,
     identity: String,
     path: PathBuf,
-    duration_ms: Option<i64>,
+    /// The file as it was looked at.
+    file: Option<Revision>,
+    /// What is known of the song under another identity.
+    kept: Option<StoredLoudness>,
+}
+
+impl Job {
+    /// Whether only our own tag saves lie between the file `kept` was measured from and this one.
+    fn is_of(&self, kept: &StoredLoudness, saves: &TagSaves) -> bool {
+        self.file.is_some_and(|now| {
+            let before = saves.read().before(&self.track.id.0, now);
+            (before.into_iter()).any(|file| identity_at(&self.track, Some(file)) == kept.identity)
+        })
+    }
 }
 
 /// A scan's end.
@@ -304,7 +340,11 @@ struct Measurer {
 }
 
 impl Measurer {
-    fn start(factory: Arc<dyn DecoderFactory + Sync>, wake: WakeSlot) -> Option<Measurer> {
+    fn start(
+        factory: Arc<dyn DecoderFactory + Sync>,
+        wake: WakeSlot,
+        saves: Option<TagSaves>,
+    ) -> Option<Measurer> {
         let (work, inbox) = mpsc::channel::<Work>();
         let (report, news) = mpsc::channel::<News>();
         let wanted: Arc<Mutex<HashSet<String>>> = Arc::default();
@@ -326,20 +366,36 @@ impl Measurer {
                             continue;
                         }
                     };
+                    let known = job.kept.as_ref();
+                    let same = known.filter(|k| saves.as_ref().is_some_and(|s| job.is_of(k, s)));
+                    if let (Some(known), None) = (known, same) {
+                        // Told before the file is measured, which takes seconds.
+                        let outdated = News::Outdated {
+                            id: job.track.id.clone(),
+                            identity: known.identity.clone(),
+                        };
+                        if report.send(outdated).is_err() {
+                            return;
+                        }
+                        wake.wake();
+                    }
                     let keep = || {
                         theirs
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .contains(&job.attempt)
                     };
-                    let scan = if keep() {
-                        scan_file(factory.as_ref(), &job.path, job.duration_ms, &keep)
+                    let scan = if let Some(same) = same {
+                        Scan::Measured(same.loudness.clone())
+                    } else if keep() {
+                        let duration_ms = job.track.duration_ms;
+                        scan_file(factory.as_ref(), &job.path, duration_ms, &keep)
                     } else {
                         Scan::Dropped
                     };
                     let done = Done {
                         attempt: job.attempt,
-                        id: job.id,
+                        id: job.track.id,
                         identity: job.identity,
                         scan,
                     };
@@ -388,17 +444,18 @@ struct Seen {
     track: TrackDescriptor,
     identity: String,
     attempt: String,
-    /// The file was there to look at (its drive may be away).
-    there: bool,
+    /// The file as it was looked at; `None` when it was not there (its drive may be away).
+    file: Option<Revision>,
 }
 
 impl Seen {
     fn of(track: &TrackDescriptor) -> Seen {
-        let identity = audio_identity(track);
+        let file = track.file().and_then(|p| Revision::of(&p));
+        let identity = identity_at(track, file);
         Seen {
             attempt: format!("{}|{identity}", track.id.0),
             identity,
-            there: track.file().is_some_and(|p| std::fs::metadata(p).is_ok()),
+            file,
             track: track.clone(),
         }
     }
@@ -474,7 +531,7 @@ impl Normalizer {
     /// Whether a file was away when it was looked at; the next [`step`](Self::step) looks again.
     pub fn look_again(&mut self) -> bool {
         let mut seen = [&self.current, &self.upcoming].into_iter().flatten();
-        let away = seen.any(|seen| !seen.there);
+        let away = seen.any(|seen| seen.file.is_none());
         if away {
             self.ids = (None, None);
         }
@@ -559,7 +616,7 @@ impl Normalizer {
                 phase: NormalizationPhase::Waiting,
                 reduction_db: 0.0,
             },
-            Some(seen) if !seen.there => NormalizationStatus {
+            Some(seen) if seen.file.is_none() => NormalizationStatus {
                 phase: NormalizationPhase::Unavailable,
                 reduction_db: 0.0,
             },
@@ -600,7 +657,9 @@ impl Normalizer {
     /// The measuring thread, started when there is none yet.
     fn measurer(&mut self) -> Option<&Measurer> {
         if self.measurer.is_none() {
-            self.measurer = Measurer::start(Arc::clone(&self.factory), self.wake.clone());
+            let data_dir = self.cache_path.as_deref().and_then(Path::parent);
+            let saves = data_dir.map(TagSaves::in_dir);
+            self.measurer = Measurer::start(Arc::clone(&self.factory), self.wake.clone(), saves);
         }
         self.measurer.as_ref()
     }
@@ -621,6 +680,14 @@ impl Normalizer {
                     if self.upcoming.is_none() && self.ids.1.as_ref() == Some(&seen.track.id) {
                         self.upcoming = Some(seen);
                         looked = true;
+                    }
+                    continue;
+                }
+                News::Outdated { id, identity } => {
+                    let known = self.measured.get(&id.0);
+                    if known.is_some_and(|known| known.identity == identity) {
+                        self.measured.remove(&id.0);
+                        self.dirty = true;
                     }
                     continue;
                 }
@@ -658,21 +725,21 @@ impl Normalizer {
         let mut jobs = Vec::new();
         for seen in [&self.current, &self.upcoming].into_iter().flatten() {
             // Nothing to measure, and what is known of it is no other file's.
-            if !seen.there {
+            if seen.file.is_none() {
                 continue;
             }
             let id = &seen.track.id.0;
-            match self.measured.get(id) {
+            // Another file under this id: its old gain goes before the new one is measured, once
+            // the measuring thread has seen that it is not the same song with new tags. (Its line
+            // in the file is told by its identity.)
+            let kept = match self.measured.get(id) {
                 Some(stored) if stored.identity == seen.identity => continue,
-                // Another file under this id: its old gain goes before the new one is measured. (Its
-                // line in the file is told by its identity.)
-                Some(_) => {
-                    self.measured.remove(id);
+                other => other.cloned(),
+            };
+            if self.failed.contains(&seen.attempt) {
+                if self.measured.remove(id).is_some() {
                     self.dirty = true;
                 }
-                None => {}
-            }
-            if self.failed.contains(&seen.attempt) {
                 continue;
             }
             let Some(path) = seen.track.file() else {
@@ -682,10 +749,11 @@ impl Normalizer {
             if !self.in_flight.contains(&seen.attempt) {
                 jobs.push(Job {
                     attempt: seen.attempt.clone(),
-                    id: seen.track.id.clone(),
+                    track: seen.track.clone(),
                     identity: seen.identity.clone(),
                     path,
-                    duration_ms: seen.track.duration_ms,
+                    file: seen.file,
+                    kept,
                 });
             }
         }

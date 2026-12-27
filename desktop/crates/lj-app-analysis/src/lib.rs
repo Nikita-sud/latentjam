@@ -25,8 +25,9 @@
 //!
 //! Track identity is the phone's: the library's key per track, and a sound vector is made again
 //! when the file's revision (size and modification time, as the iOS app's own files), its path or
-//! its length changes; tracks no longer in a fully readable library lose their rows; hidden
-//! tracks keep theirs.
+//! its length changes, unless the change is a tag save of this program, which leaves the sound as
+//! it was ([`lj_core::tag_saves`]); tracks no longer in a fully readable library lose their rows;
+//! hidden tracks keep theirs.
 
 pub mod backend;
 pub mod engine;

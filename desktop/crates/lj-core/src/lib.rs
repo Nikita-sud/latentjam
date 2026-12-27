@@ -13,6 +13,7 @@ pub mod library;
 pub mod model;
 pub mod pathcodec;
 pub mod reach;
+pub mod tag_saves;
 pub mod traits;
 
 pub use channel_layout::{ChannelLayout, MatrixMixdown};

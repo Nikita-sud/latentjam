@@ -437,6 +437,46 @@ impl Library {
         self.revision
     }
 
+    /// Keeps the sound vector, the energy and the remembered failure of `track` (`carryOverAudio`)
+    /// when they were made under one of the source revisions `earlier`, which had the same sound:
+    /// they are recorded under the one the track has now, the rows themselves untouched. Anything
+    /// else the identity holds must be as it was. Whether any was; the next
+    /// [`synchronize`](Self::synchronize) saves it.
+    pub fn carry_over(&mut self, track: &Track, earlier: &[String]) -> bool {
+        let carries = |kept: &IdentityDigests, identity: fn(&Track) -> String| {
+            kept.contains(&track.id)
+                && !kept.matches(&track.id, &identity(track))
+                && earlier.iter().any(|revision| {
+                    let before = Track {
+                        source_revision: Some(revision.clone()),
+                        ..track.clone()
+                    };
+                    kept.matches(&track.id, &identity(&before))
+                })
+        };
+        let vector = self.audio.contains(&track.id)
+            && carries(&self.audio_identities, Track::audio_vector_identity);
+        let failure = carries(&self.failures, Track::audio_failure_identity);
+        if vector {
+            self.audio_identities
+                .put(&track.id, &track.audio_vector_identity());
+            // The energies file follows the table: saved after it, and read back only where the
+            // two agree.
+            if self.energies.contains_key(&track.id) {
+                if let Some(token) = self.audio_identities.token_for(&track.id) {
+                    self.energy_identities.insert(track.id.clone(), token);
+                }
+                self.energies_dirty = true;
+            }
+        }
+        if failure {
+            self.failures
+                .put(&track.id, &track.audio_failure_identity());
+        }
+        self.audio_dirty |= vector || failure;
+        vector || failure
+    }
+
     /// Reconciles the tables with the library (`synchronizeLibrary`): rows of a changed file or of
     /// changed text (built with `knowledge`, as the pass builds it) go; with `prune_missing`, rows
     /// of tracks no longer listed go too. Returns how many sound vectors were dropped. Saves what

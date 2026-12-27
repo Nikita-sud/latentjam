@@ -20,11 +20,12 @@ use lj_analysis::audio::AudioError;
 use lj_analysis::kotlin_is_blank;
 use lj_analysis::library::{Library, Track, TrackOutcome};
 use lj_analysis::scheduler::{Observer, Options, Progress, TrackEvent};
+use lj_core::tag_saves::{Revision, TagSaves};
 
 use crate::engine::{Engine, ModelEngine, Pass};
 use crate::limit::{limit_for, Clocks};
 use crate::order::analysis_order;
-use crate::protocol::{self, First, FromWorker, Job, JobTrack, ToWorker};
+use crate::protocol::{self, source_revision, First, FromWorker, Job, JobTrack, ToWorker};
 use crate::service::FailureReason;
 
 /// The command-line switch that makes the program the analysis process.
@@ -182,6 +183,30 @@ impl Kept {
     }
 }
 
+/// Before the library is compared with `tracks`: a song whose file is exactly what a tag save of
+/// this program left keeps what was made of its sound before that save. The notes stay as they
+/// are ([`lj_core::tag_saves`]).
+fn carry_over_tag_saves(library: &mut Library, data_dir: &str, tracks: &[JobTrack]) {
+    let saves = TagSaves::in_dir(Path::new(data_dir)).read();
+    if saves.is_empty() {
+        return;
+    }
+    for t in tracks {
+        let now = Revision {
+            size: t.size,
+            mtime_ms: t.mtime_ms,
+        };
+        let earlier: Vec<String> = saves
+            .before(&t.id, now)
+            .into_iter()
+            .map(|r| source_revision(r.size, r.mtime_ms))
+            .collect();
+        if !earlier.is_empty() {
+            library.carry_over(&t.to_analysis(), &earlier);
+        }
+    }
+}
+
 /// How a job ended.
 pub enum JobEnd {
     Finished,
@@ -326,6 +351,7 @@ fn run_job_over(
             });
             return JobEnd::Finished;
         }
+        carry_over_tag_saves(&mut lib, &job.data_dir, &job.tracks);
         // Hidden tracks are in the list: they keep their rows.
         let dropped = match lib.synchronize_vouched(
             &all,
@@ -787,7 +813,13 @@ impl<'a> Run<'a> {
         let settled = {
             let mut lib = lock(&self.library);
             if lib.is_outdated(&track) {
-                // As a job drops the row of a file that changed.
+                // As a job keeps the row of a file whose tags were saved, and drops the row of
+                // one that changed.
+                carry_over_tag_saves(
+                    &mut lib,
+                    &first.data_dir,
+                    std::slice::from_ref(&first.track),
+                );
                 let knowledge = self.engine.knowledge(&self.models_dir);
                 let one = std::slice::from_ref(&track);
                 let _ = lib.synchronize_vouched(one, &|_| false, knowledge.as_deref());

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use iced::advanced::widget::{operation, Id, Operation};
 use iced::widget::text_editor::{Action, Content, Edit};
 use iced::{Rectangle, Vector};
+use lj_core::tag_saves::{Revision, TagSaves};
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::tag_model::{CoverEdit, TagEdits, TagNumbers};
 use lj_tags::write::{
@@ -615,16 +616,50 @@ fn not_opened(e: &io::Error) -> &'static str {
 
 /// A file that remembers whether the system refused any use of it because another program has
 /// it: what reads and writes tags puts such an error into words, or takes it for the file's end.
-struct Watched<F> {
+/// Opened for a save, it also notes the save's beginning ([`Begin`]).
+struct Watched<'a, F> {
     file: F,
     in_use: Cell<bool>,
+    begin: Option<Begin<'a>>,
 }
 
-impl<F> Watched<F> {
-    fn new(file: F) -> Self {
+/// The beginning of a save, noted just before its first byte is written.
+struct Begin<'a> {
+    saves: TagSaves,
+    key: &'a str,
+    path: &'a Path,
+    /// The file before anything of it was read for the save.
+    before: Option<Revision>,
+    written: Cell<bool>,
+    /// What the file was when the first byte was written: `before`, or nothing when another
+    /// program changed it meanwhile, and the save then holds a sound nobody knows.
+    old: Cell<Option<Revision>>,
+}
+
+impl Begin<'_> {
+    fn at_write(&self) {
+        if self.written.replace(true) {
+            return;
+        }
+        if let Some(before) = self.before.filter(|b| Revision::of(self.path) == Some(*b)) {
+            self.old.set(Some(before));
+            self.saves.begin(self.key, before);
+        }
+    }
+}
+
+impl<'a, F> Watched<'a, F> {
+    fn new(file: F, begin: Option<Begin<'a>>) -> Self {
         Self {
             file,
             in_use: Cell::new(false),
+            begin,
+        }
+    }
+
+    fn at_write(&self) {
+        if let Some(begin) = &self.begin {
+            begin.at_write();
         }
     }
 
@@ -636,7 +671,7 @@ impl<F> Watched<F> {
     }
 }
 
-impl<F: RandomAccessSource> RandomAccessSource for Watched<F> {
+impl<F: RandomAccessSource> RandomAccessSource for Watched<'_, F> {
     fn len(&self) -> u64 {
         self.file.len()
     }
@@ -645,11 +680,13 @@ impl<F: RandomAccessSource> RandomAccessSource for Watched<F> {
     }
 }
 
-impl<F: TargetFile> TargetFile for Watched<F> {
+impl<F: TargetFile> TargetFile for Watched<'_, F> {
     fn write_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.at_write();
         self.see(self.file.write_at(offset, bytes))
     }
     fn set_len(&self, length: u64) -> io::Result<()> {
+        self.at_write();
         self.see(self.file.set_len(length))
     }
     fn force(&self) -> io::Result<()> {
@@ -667,7 +704,7 @@ pub fn read(path: &Path) -> Result<TagSnapshot, String> {
             s::tag_unreadable().to_string()
         }
     })?;
-    let src = Watched::new(src);
+    let src = Watched::new(src, None);
     match lj_tags::read_tags_to_show(&src) {
         Ok(Some(t)) => Ok(t),
         _ if src.in_use.get() => Err(s::file_in_use().to_string()),
@@ -836,6 +873,9 @@ pub fn save(
 
 /// The last part of [`save_and_tell`], on the open file, and whether the file was written anew.
 /// `finished_forward`: an earlier save of it was just closed as done.
+///
+/// The save is noted beside `dir` ([`lj_core::tag_saves`]): the file's size and time change with
+/// it, the song's analysis and loudness do not.
 fn write_into(
     file: impl TargetFile,
     dir: &FileRecoveryDirectory,
@@ -845,7 +885,16 @@ fn write_into(
     seen: &TagSnapshot,
     finished_forward: bool,
 ) -> (Saved, bool) {
-    let file = Watched::new(file);
+    let saves = super::interrupted::tag_saves(dir.root());
+    let begin = Begin {
+        saves: saves.clone(),
+        key,
+        path,
+        before: Revision::of(path),
+        written: Cell::new(false),
+        old: Cell::new(None),
+    };
+    let file = Watched::new(file, Some(begin));
     if !still_shows(&file, edits, seen) {
         return (Saved::Failed(s::tag_changed_since().to_string()), false);
     }
@@ -871,6 +920,7 @@ fn write_into(
         } | WriteResult::Failed { touched: true, .. }
             | WriteResult::RecoveryPending(_)
     );
+    let pending = matches!(written, WriteResult::RecoveryPending(_));
     let saved = match written {
         WriteResult::Saved { .. } => Saved::Done,
         // The earlier save, closed as done, already holds this edit.
@@ -885,12 +935,25 @@ fn write_into(
         WriteResult::Failed { .. } => Saved::Failed(s::tag_failed().to_string()),
         WriteResult::RecoveryPending(_) => Saved::Failed(s::tag_recovery_pending().to_string()),
     };
+    let old = file.begin.as_ref().and_then(|b| b.old.get());
+    // Windows tells the time of the last write only once the file is closed.
+    drop(file);
+    // Written to and not left to be finished: it is the verified edit, or its original put back.
+    if let Some(old) = old.filter(|_| !pending) {
+        if let Some(new) = Revision::of(path) {
+            saves.saved(key, old, new);
+        }
+    }
     (saved, anew)
 }
 
 #[cfg(test)]
 #[path = "tagform_tests.rs"]
 mod fault_tests;
+
+#[cfg(test)]
+#[path = "tag_saves_tests.rs"]
+mod noted_tests;
 
 #[cfg(test)]
 mod tests {

@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use iced::Task;
 use lj_backup::device::{LeftRestore, Recovered};
+use lj_core::tag_saves::{Revision, TagSaves};
 use lj_tags::tag_io::RandomAccessSource;
 use lj_tags::write::{
     sync_directory, FileRecoveryDirectory, FileTargetFile, JournalRecord, JournalState, Outcome,
@@ -52,6 +53,11 @@ pub fn store() -> MutexGuard<'static, ()> {
 /// The journal's folder in the data folder.
 pub fn recovery_dir(data: &Path) -> PathBuf {
     data.join("tag-recovery")
+}
+
+/// The notes of the program's own tag saves, in the data folder `recovery` is in.
+pub fn tag_saves(recovery: &Path) -> TagSaves {
+    TagSaves::in_dir(recovery.parent().unwrap_or(recovery))
 }
 
 /// Whether a save caught in `state` may have left its track torn: the writer had begun writing
@@ -309,11 +315,31 @@ fn finish_key(recovery: &Path, key: &str, path: &Path, settle: bool) -> Finished
             }
         })
         .collect();
+    // Windows tells the time of the last write only once the file is closed.
+    drop(file);
     if outcomes.contains(&Outcome::Stuck) {
-        Finished::Waiting
-    } else if outcomes.contains(&Outcome::Foreign) {
-        Finished::Foreign
-    } else if outcomes.contains(&Outcome::Completed) {
+        return Finished::Waiting;
+    }
+    if outcomes.contains(&Outcome::Foreign) {
+        return Finished::Foreign;
+    }
+    // The whole file is the edit or its original, seen to be so: a save of ours, late as it is,
+    // which leaves the song's analysis and loudness as they were. Of a patch only the written
+    // ranges are looked at, and the sound between them may be another program's by now: such a
+    // song is analysed again.
+    let whole = (records.iter()).all(|r| {
+        matches!(
+            r.state,
+            JournalState::ReplacePrepared | JournalState::Replacing
+        )
+    });
+    if let Some(now) = Revision::of(path).filter(|_| whole) {
+        let sizes: Vec<u64> = (records.iter())
+            .filter_map(|r| u64::try_from(r.original_length).ok())
+            .collect();
+        tag_saves(recovery).finished(key, &sizes, now);
+    }
+    if outcomes.contains(&Outcome::Completed) {
         Finished::Recovered
     } else {
         Finished::Restored

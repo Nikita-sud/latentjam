@@ -544,3 +544,61 @@ fn what_a_save_could_not_write_is_unsaved_until_a_later_one_does() {
     assert!(!lib.unsaved());
     assert_eq!(Library::open_dir(dir.path()).counts(), [1, 1, 1, 1, 0]);
 }
+
+/// A tag save gives the file another revision and leaves its sound: what was made of it stays.
+#[test]
+fn what_was_made_of_a_file_is_kept_under_its_revision_after_a_tag_save() {
+    let dir = TempDir::new("carry");
+    let ts: Vec<Track> = ["a", "b", "bad"]
+        .iter()
+        .map(|id| track(id, &format!("/m/{id}.mp3"), 100_000))
+        .collect();
+    let mut lib = Library::open_dir(dir.path());
+    lib.plan(&ts);
+    lib.install(&ts[0], Ok(unit(1))).unwrap();
+    lib.install(&ts[1], Ok(unit(2))).unwrap();
+    lib.install(&ts[2], Err(AudioError::Invalid("broken".into())))
+        .unwrap();
+    for (id, energy) in [("a", 0.25), ("b", 0.5)] {
+        let token = lib.audio_identities.token_for(id).unwrap();
+        lib.energies.insert(id.into(), energy);
+        lib.energy_identities.insert(id.into(), token);
+    }
+    lib.energies_dirty = true;
+    lib.persist().unwrap();
+    let rows = [lib.audio_vector("a"), lib.audio_vector("b")];
+
+    let saved: Vec<Track> = ts
+        .iter()
+        .map(|t| Track {
+            source_revision: Some("r3".into()),
+            ..t.clone()
+        })
+        .collect();
+    let earlier = ["r2".to_string(), "r1".to_string()];
+    // Not under any of these, or of another length: not kept.
+    assert!(!lib.carry_over(&saved[0], &earlier[..1]));
+    let longer = Track {
+        duration_ms: Some(100_001),
+        ..saved[0].clone()
+    };
+    assert!(!lib.carry_over(&longer, &earlier));
+    assert!(!lib.unsaved());
+    for t in &saved {
+        assert!(lib.carry_over(t, &earlier), "{}", t.id);
+        assert!(!lib.carry_over(t, &earlier), "{}: once", t.id);
+    }
+    assert_eq!(lib.synchronize(&saved, true, None).unwrap(), 0);
+    assert!(!lib.unsaved());
+    // The rows are the same to the bit.
+    assert_eq!([lib.audio_vector("a"), lib.audio_vector("b")], rows);
+    drop(lib);
+
+    let mut lib = Library::open_dir(dir.path());
+    assert_eq!(lib.synchronize(&saved, true, None).unwrap(), 0);
+    assert!(lib.plan(&saved).to_embed.is_empty());
+    assert_eq!((lib.energy("a"), lib.energy("b")), (Some(0.25), Some(0.5)));
+    assert_eq!(lib.failed_ids(), ["bad"]);
+    // The file as it was is another one now.
+    assert_eq!(lib.synchronize(&ts, true, None).unwrap(), 2);
+}

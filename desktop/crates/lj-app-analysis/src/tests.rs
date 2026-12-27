@@ -15,6 +15,7 @@ use lj_analysis::audio::{AudioError, EMBEDDING_DIM};
 use lj_analysis::library::{Library, Track};
 use lj_analysis::scheduler::{Options, Phase, Progress, TrackEvent};
 use lj_analysis::text::ArtistKnowledge;
+use lj_core::tag_saves::{Revision, TagSaves};
 use lj_platform::power::Power;
 
 use crate::backend::{Backend, Sink, WorkerEvent, WorkerHandle};
@@ -2596,4 +2597,133 @@ fn a_long_wait_for_power_ends_the_process_and_power_starts_it_again() {
     let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
     assert_eq!(s.done, 5);
     assert_eq!(r.spawned.load(Ordering::SeqCst), 2);
+}
+
+// ----- tags saved by the program -----
+
+/// The file of `t` as a tag save of the program leaves it: another size and time, and a note.
+fn save_tags(data: &Path, t: &mut lj_core::Track, size: u64, mtime_ms: i64) {
+    let old = revision(t);
+    (t.file_size, t.mtime_ms) = (size, mtime_ms);
+    let saves = TagSaves::in_dir(data);
+    saves.begin(&t.id.0, old);
+    saves.saved(&t.id.0, old, revision(t));
+}
+
+fn revision(t: &lj_core::Track) -> Revision {
+    Revision {
+        size: t.file_size,
+        mtime_ms: t.mtime_ms,
+    }
+}
+
+fn row(data: &Path, t: &lj_core::Track) -> Vec<f32> {
+    let row = Library::open_dir(data).audio_vector(&t.id.0);
+    row.expect("a sound vector")
+}
+
+/// A row as the table takes it in when the files are read, which is what every save then holds.
+fn read_again(row: &[f32]) -> Vec<f32> {
+    let mut table = lj_analysis::index::VectorTable::new(EMBEDDING_DIM, true);
+    table.upsert("x", row).unwrap();
+    table.vector("x").unwrap()
+}
+
+/// Each run reads the files anew, as after a kill between the save and the pass.
+#[test]
+fn songs_whose_tags_were_saved_keep_their_analysis() {
+    let music = Scratch::new("tags-music");
+    let data = Scratch::new("tags-data");
+    let seen = Arc::new(Seen::default());
+    let mut tracks = library(&music.0, &["a.mp3", "b.mp3", "bad.mp3", "hidden.mp3"]);
+    run_one(&job(&data.0, &tracks, &[], true), &seen);
+    let bad = tracks[2].id.0.clone();
+    let before = [row(&data.0, &tracks[0]), row(&data.0, &tracks[1])];
+    let started = seen.started.lock().unwrap().len();
+
+    save_tags(&data.0, &mut tracks[0], 130, 5);
+    // Twice before the library is looked at.
+    save_tags(&data.0, &mut tracks[1], 90, 6);
+    save_tags(&data.0, &mut tracks[1], 95, 7);
+    save_tags(&data.0, &mut tracks[2], 101, 8);
+    save_tags(&data.0, &mut tracks[3], 102, 9);
+    let hidden = ["hidden.mp3"];
+    let m = run_one(&job(&data.0, &tracks, &hidden, true), &seen);
+    assert_eq!(planned(&m), (3, 2, vec![bad.clone()], 0, 0));
+    assert_eq!(seen.started.lock().unwrap().len(), started);
+    assert_eq!(row(&data.0, &tracks[0]), read_again(&before[0]));
+    assert_eq!(row(&data.0, &tracks[1]), read_again(&before[1]));
+
+    // Saved again after that pass, the hidden one too, which is shown now.
+    save_tags(&data.0, &mut tracks[1], 96, 10);
+    save_tags(&data.0, &mut tracks[3], 103, 11);
+    let m = run_one(&job(&data.0, &tracks, &[], true), &seen);
+    assert_eq!(planned(&m), (4, 3, vec![bad], 0, 0));
+    assert_eq!(seen.started.lock().unwrap().len(), started);
+}
+
+#[test]
+fn a_file_another_program_changed_is_analysed_again_whatever_was_saved() {
+    let music = Scratch::new("tags-theirs-music");
+    let data = Scratch::new("tags-theirs-data");
+    let seen = Arc::new(Seen::default());
+    let names = [
+        "after.mp3",
+        "between.mp3",
+        "cut.mp3",
+        "longer.mp3",
+        "same.mp3",
+    ];
+    let mut tracks = library(&music.0, &names);
+    run_one(&job(&data.0, &tracks, &[], true), &seen);
+    // Changed after our save.
+    save_tags(&data.0, &mut tracks[0], 130, 5);
+    tracks[0].mtime_ms = 6;
+    // Changed between two of them.
+    save_tags(&data.0, &mut tracks[1], 130, 5);
+    tracks[1].mtime_ms = 6;
+    save_tags(&data.0, &mut tracks[1], 140, 7);
+    // The program was killed before the save was known to have ended.
+    TagSaves::in_dir(&data.0).begin(&tracks[2].id.0, revision(&tracks[2]));
+    tracks[2].mtime_ms = 5;
+    // The length is another one after the save.
+    save_tags(&data.0, &mut tracks[3], 130, 5);
+    tracks[3].duration_ms += 1;
+    let m = run_one(&job(&data.0, &tracks, &[], true), &seen);
+    assert_eq!(planned(&m), (5, 1, vec![], 4, 4));
+}
+
+#[test]
+fn a_damaged_note_costs_only_the_analysis_of_its_song() {
+    let music = Scratch::new("tags-damaged-music");
+    let data = Scratch::new("tags-damaged-data");
+    let seen = Arc::new(Seen::default());
+    let mut tracks = library(&music.0, &["a.mp3", "b.mp3"]);
+    run_one(&job(&data.0, &tracks, &[], true), &seen);
+    save_tags(&data.0, &mut tracks[0], 130, 5);
+    let path = data.0.join(lj_core::tag_saves::FILE_NAME);
+    let mut bytes = std::fs::read(&path).unwrap();
+    for b in bytes.iter_mut().filter(|b| **b == b'|') {
+        *b = 0xFF;
+    }
+    std::fs::write(&path, bytes).unwrap();
+    save_tags(&data.0, &mut tracks[1], 131, 6);
+    let m = run_one(&job(&data.0, &tracks, &[], true), &seen);
+    assert_eq!(planned(&m), (2, 1, vec![], 1, 1));
+}
+
+#[test]
+fn a_song_asked_for_first_after_a_tag_save_is_answered_from_what_is_kept() {
+    let music = Scratch::new("tags-first-music");
+    let data = Scratch::new("tags-first-data");
+    let mut tracks = library(&music.0, &["a.mp3"]);
+    run_one(
+        &job(&data.0, &tracks, &[], true),
+        &Arc::new(Seen::default()),
+    );
+    save_tags(&data.0, &mut tracks[0], 130, 5);
+    let r = rig(&data.0, Duration::from_millis(1));
+    let rows = answer_of(&ask_first(&r, &tracks[0])).expect("its rows");
+    assert_eq!(rows.audio.len(), EMBEDDING_DIM);
+    assert_eq!(starts(&r.seen, &tracks[0]), 0);
 }
