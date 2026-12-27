@@ -3775,8 +3775,7 @@ private fun PrivacySettings(
         if (confirmHistory) {
             ConfirmSettingsAction(
                 title = stringResource(Res.string.privacy_clear_history),
-                body = stringResource(Res.string.privacy_clear_history_confirm) +
-                    if (AppGraph.folderSync.place.chosen.value != null) "\n\n" + stringResource(Res.string.sync_clear_note) else "",
+                body = stringResource(Res.string.privacy_clear_history_confirm) + clearedHereOnlyNote(),
                 onConfirm = {
                     confirmHistory = false
                     clearHistory()
@@ -3810,7 +3809,7 @@ private fun PrivacySettings(
                     } else {
                         Res.string.privacy_disable_searches_body
                     },
-                ),
+                ) + if (target == PrivacyRecording.LISTENING) clearedHereOnlyNote() else "",
                 onKeepExisting = {
                     confirmDisable = null
                     if (target == PrivacyRecording.LISTENING) {
@@ -3872,6 +3871,11 @@ private fun SettingsSwitchRow(
         AppSwitch(checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }
+
+/** What a question about deleting the history adds while sync is on: the other devices keep theirs. */
+@Composable
+private fun clearedHereOnlyNote(): String =
+    if (AppGraph.folderSync.place.chosen.value != null) "\n\n" + stringResource(Res.string.sync_clear_note) else ""
 
 @Composable
 private fun ConfirmDisableRecording(
