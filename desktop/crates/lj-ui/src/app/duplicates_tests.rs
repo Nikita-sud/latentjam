@@ -2413,6 +2413,16 @@ fn a_merged_copy_that_still_plays_is_the_kept_song() {
     a.ps.queue_index = 0;
     assert_eq!(a.playing_song(), None);
     assert_eq!(a.playing_standing(), a.lib.by_id.get(&kept).copied());
+    assert!(a.foryou_inputs().excluded.contains(&kept));
+    // The artist under the title leads to the page, as for any song.
+    let (body, white) = (crate::theme::BODY, iced::Color::WHITE);
+    let artist = (0..60).any(|y| {
+        let titles = crate::views::bar::titles(&a, body, body, white, white, false);
+        let at = Point::new(4.0, y as f32);
+        (click_in(&r, titles, Size::new(600.0, 200.0), at).iter())
+            .any(|m| matches!(m, Message::Go(Page::Artist(_)) | Message::Menu(..)))
+    });
+    assert!(artist, "the artist is a link");
 
     // The heart, pressed, then F.
     let heart = |a: &App| {

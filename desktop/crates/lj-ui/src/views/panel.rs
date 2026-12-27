@@ -139,7 +139,7 @@ fn lyrics_head<'a>(app: &'a App, close: bool) -> El<'a> {
 
 fn queue_row<'a>(app: &'a App, i: usize, pad: f32) -> El<'a> {
     let t = &app.ps.queue[i];
-    let song = app.lib.by_id.get(&t.id.0).copied();
+    let song = app.standing_song(&t.id.0);
     let current = app.ps.queue_index;
     track_row(
         app,

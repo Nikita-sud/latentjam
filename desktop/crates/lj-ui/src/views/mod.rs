@@ -10,7 +10,7 @@ mod appearance;
 #[cfg(test)]
 mod away_shots;
 mod backup;
-mod bar;
+pub(crate) mod bar;
 mod big;
 mod dialogs;
 mod duplicates;

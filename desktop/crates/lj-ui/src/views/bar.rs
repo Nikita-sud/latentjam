@@ -477,7 +477,7 @@ pub fn titles<'a>(
         return Space::new().into();
     };
     let title = t.title.clone().unwrap_or_default();
-    let song = app.playing_song();
+    let song = app.playing_standing();
     let artist_name = app.credit_of_row(t).to_string();
     let album_page = song.and_then(|i| app.lib.album_key(i));
     let link = |words: String, to: Option<Page>| -> El<'a> {

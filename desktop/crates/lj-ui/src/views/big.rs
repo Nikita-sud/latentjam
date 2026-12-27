@@ -50,7 +50,7 @@ fn next_line<'a>(app: &'a App, width: f32) -> El<'a> {
     };
     let title = t.title.as_deref().unwrap_or(s::untitled());
     let artist = app.credit_of_row(t);
-    let song = app.lib.by_id.get(&t.id.0).copied();
+    let song = app.standing_song(&t.id.0);
     let picture = song.and_then(|i| app.thumb(i, (28.0, 6.0)));
     let line = row![
         cover(p, picture, 28.0, app.look.r(6.0), 1.0),

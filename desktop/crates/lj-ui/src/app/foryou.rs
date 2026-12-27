@@ -114,10 +114,10 @@ pub struct Shown {
 pub type Journal = ForYouImpressions<LinesFile>;
 
 /// What a build reads besides the history (read on the build's thread).
-struct Inputs {
+pub(super) struct Inputs {
     data: PathBuf,
     lib: Arc<Lib>,
-    excluded: HashSet<String>,
+    pub(super) excluded: HashSet<String>,
     playlists: Vec<ForYouPlaylist>,
     /// The regions found for this library (`requestedWorlds`): empty while none apply.
     worlds: Arc<[LibraryWorld]>,
@@ -617,13 +617,13 @@ impl App {
         self.launch
     }
 
-    fn foryou_inputs(&self) -> Inputs {
+    pub(super) fn foryou_inputs(&self) -> Inputs {
         let hidden = self.deps.smart.not_recommended().1;
         let mut excluded: HashSet<String> = hidden.iter().cloned().collect();
         // What plays now and what is queued next is not offered again: only the near part of
         // the queue, so playing the whole library does not empty the page.
         if let Some(t) = &self.ps.track {
-            excluded.insert(t.id.0.clone());
+            excluded.insert(self.standing_id(&t.id.0));
         }
         let from = (self.ps.queue_index + 1).max(0) as usize;
         for t in self
@@ -633,7 +633,7 @@ impl App {
             .skip(from)
             .take(FOR_YOU_QUEUED_EXCLUSION)
         {
-            excluded.insert(t.id.0.clone());
+            excluded.insert(self.standing_id(&t.id.0));
         }
         Inputs {
             data: self.deps.dirs.data.clone(),

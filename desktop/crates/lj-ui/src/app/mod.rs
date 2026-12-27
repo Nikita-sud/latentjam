@@ -1426,7 +1426,9 @@ impl App {
     /// duplicates kept for it. A merged copy that plays on, or still stands in the queue, is the
     /// kept track's song: a heart or a playlist row under its own id would be in no list.
     pub(super) fn standing_id(&self, id: &str) -> String {
-        let shown = |id: &str| self.lib.by_id.contains_key(id);
+        // Between a merge and the library built after it the copy is still in the old one.
+        let hidden = &self.x.stores.hidden_set;
+        let shown = |id: &str| self.lib.by_id.contains_key(id) && !hidden.contains(id);
         self.dups.merges.survivor_of(id, &shown)
     }
 
