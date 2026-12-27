@@ -695,14 +695,16 @@ impl<'a> Run<'a> {
                 }
             }
             self.step_first(main.as_deref());
-            let ended = cancelled || main.as_ref().is_none_or(|p| p.is_finished());
+            // A stopped one is waited for here, where its song under way still has its limit: the
+            // drive that song is on may never answer.
+            let ended = main.as_ref().is_none_or(|p| p.is_finished());
             if ended && self.first.is_none() {
                 break;
             }
             if let Some(pass) = &main {
                 self.reported.report(&pass.progress(), self.emit, false);
             }
-            let wait = if self.first.is_some() {
+            let wait = if cancelled || self.first.is_some() {
                 FIRST_LOOK
             } else {
                 REPORT_EVERY

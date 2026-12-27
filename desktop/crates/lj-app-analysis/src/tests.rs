@@ -251,6 +251,10 @@ impl Engine for FakeEngine {
                         {
                             std::thread::sleep(Duration::from_millis(2));
                         }
+                        // One on a drive that never answers: no cancel reaches it.
+                        while name.contains("stuck") && !seen.unhung.load(Ordering::SeqCst) {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
                         let until = Instant::now() + delay;
                         while Instant::now() < until && !s.cancelled.load(Ordering::SeqCst) {
                             std::thread::sleep(Duration::from_millis(2));
@@ -1526,6 +1530,38 @@ fn a_file_that_hangs_is_skipped_by_a_new_process_and_can_be_tried_again() {
         s.state == State::Done && s.done == 12
     });
     assert!(s.failures.is_empty());
+}
+
+/// The library changes while a song is stuck: the song still has its limit, and the new library is
+/// analysed without it.
+#[test]
+fn a_file_that_is_stuck_has_its_limit_when_the_library_changes_too() {
+    let music = Scratch::new("stuck-music");
+    let data = Scratch::new("stuck-data");
+    let all = library(&music.0, &["stuck.mp3", "a.mp3", "b.mp3"]);
+    let seen = Arc::new(Seen::default());
+    let r = limited(&data.0, &seen);
+    /// Lets the stuck thread go before the rig waits for it, on a failure too.
+    struct Free(Arc<Seen>);
+    impl Drop for Free {
+        fn drop(&mut self) {
+            self.0.unhung.store(true, Ordering::SeqCst);
+        }
+    }
+    let _free = Free(Arc::clone(&seen));
+    r.analysis.set_library(all[..2].to_vec().into(), [], true);
+    let stuck = all[0].id.0.clone();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !seen.started.lock().unwrap().contains(&stuck) {
+        assert!(Instant::now() < until, "it never began");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    r.analysis.set_library(all.clone().into(), [], true);
+    let s = wait_for(&r.analysis, "done", |s| s.state == State::Done);
+    assert_eq!((s.done, s.total), (2, 3), "{s:?}");
+    assert_eq!(s.failures.len(), 1);
+    assert_eq!(s.failures[0].id, stuck);
+    assert_eq!(s.failures[0].reason, FailureReason::TooLong);
 }
 
 /// The app ends the process at a file over its limit, and hears nothing more from it: by then it
