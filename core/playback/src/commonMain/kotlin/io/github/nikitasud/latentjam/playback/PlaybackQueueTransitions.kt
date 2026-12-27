@@ -579,6 +579,13 @@ internal enum class RowLoad {
 }
 
 /**
+ * Whether the scan that met this row goes on to one that will sound: the row's own file was at fault and a start is
+ * wanted. The audio output is kept for it then.
+ */
+internal fun RowLoad.nextRowStarts(startWanted: Boolean): Boolean =
+    startWanted && (this == RowLoad.UNREADABLE || this == RowLoad.UNSUPPORTED)
+
+/**
  * Loads the first of [candidates] that will open, with [load], and says whether one did. A row whose file is at fault
  * is passed over and handed to [unplayable] (with whether its format is the reason). An output that cannot start is
  * no row's fault and every later row would meet it too: that row is loaded once more, paused, and so is any row after

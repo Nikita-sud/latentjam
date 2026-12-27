@@ -843,4 +843,12 @@ internal class PlaybackQueueTransitionsTest {
             moveBeforeRemovingCurrent(size = 3, current = 2, removed = only(1, 2), repeat = RepeatMode.ONE),
         )
     }
+
+    @Test
+    fun theOutputIsKeptBetweenABadRowAndTheNextOnlyWhereOneIsToSound() {
+        assertEquals(true, RowLoad.UNREADABLE.nextRowStarts(startWanted = true))
+        assertEquals(true, RowLoad.UNSUPPORTED.nextRowStarts(startWanted = true))
+        assertEquals(false, RowLoad.NO_OUTPUT.nextRowStarts(startWanted = true))
+        for (load in RowLoad.entries) assertEquals(false, load.nextRowStarts(startWanted = false))
+    }
 }

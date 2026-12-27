@@ -1007,6 +1007,7 @@ internal class IosPlaybackController(
                 direction = 1,
                 autoPlay = true,
                 wrap = false,
+                holdsSession = wasPlaying && previousIndex in previousQueue.indices,
             )
             // The listener chose the requested row; one reached past it because it would not open
             // was chosen by nobody.
@@ -1217,6 +1218,7 @@ internal class IosPlaybackController(
                 direction = -1,
                 autoPlay = wasPlaying,
                 wrap = repeat == RepeatMode.ALL,
+                holdsSession = wasPlaying,
             )
             if (loaded) beginStart(StartCause.SKIP_PREVIOUS.takeIf { queueIndex == targetIndex })
             if (!loaded) {
@@ -1282,6 +1284,7 @@ internal class IosPlaybackController(
             direction = 1,
             autoPlay = !systemPausedDuringChange,
             wrap = false,
+            holdsSession = wasPlaying && !systemPausedDuringChange && previousIndex in queue.indices,
         )
         if (loaded) {
             beginStart(StartCause.USER_PICK.takeIf { this@IosPlaybackController.queueIndex == queueIndex })
@@ -1357,6 +1360,7 @@ internal class IosPlaybackController(
                 direction = 1,
                 autoPlay = goesOn,
                 wrap = false,
+                holdsSession = goesOn && replacementIndex > 0,
             )
             if (!loaded && replacementIndex > 0) {
                 loadPlayableFrom(
@@ -1508,6 +1512,7 @@ internal class IosPlaybackController(
                     direction = 1,
                     autoPlay = goesOn,
                     wrap = false,
+                    holdsSession = goesOn && startIndex > 0,
                 )
                 if (!loaded && startIndex > 0) {
                     loadPlayableFrom(
@@ -1848,7 +1853,7 @@ internal class IosPlaybackController(
         // A delayed pause belongs to the old native item, including when switching backends.
         resetTransportFade()
         val track = queue.getOrNull(queueIndex) ?: run {
-            stopBackendsAfterLoadFailure()
+            stopBackendsAfterLoadFailure(releasesSession = !holdsSession)
             return RowLoad.UNREADABLE
         }
         updateNormalizationGain(snap = true)
@@ -1859,16 +1864,18 @@ internal class IosPlaybackController(
         audioEngine.setDeckGains(normalizationGain * deckEnvelope(0L, 0L, crossfadeMs, currentFadeEdges(), 0L, false, 0L))
         val isMediaLibraryItem = track.id.value.startsWith(MEDIA_ID_PREFIX)
         val loaded = if (isMediaLibraryItem && track.audioUri == null) {
-            loadMediaLibraryItem(track, autoPlay)
+            loadMediaLibraryItem(track, autoPlay, holdsSession)
         } else {
             val url = track.audioUri?.let { NSURL.URLWithString(it) }
             val file = if (url != null) loadFileItem(url, autoPlay, holdsSession) else RowLoad.UNREADABLE
             // A Music-library song the file graph cannot open plays through Apple's player instead; an output that
             // would not start is no reason to try that one, which needs the same output.
             if (file == RowLoad.LOADED || file == RowLoad.NO_OUTPUT || !isMediaLibraryItem) file
-            else loadMediaLibraryItem(track, autoPlay)
+            else loadMediaLibraryItem(track, autoPlay, holdsSession)
         }
-        if (loaded != RowLoad.LOADED) stopBackendsAfterLoadFailure()
+        if (loaded != RowLoad.LOADED) {
+            stopBackendsAfterLoadFailure(releasesSession = !holdsSession && !loaded.nextRowStarts(autoPlay))
+        }
         return loaded
     }
 
@@ -1902,7 +1909,7 @@ internal class IosPlaybackController(
     }
 
     /** Resolves a persistent Music-library ID and cues it in Apple's local player. */
-    private fun loadMediaLibraryItem(track: TrackDescriptor, autoPlay: Boolean): RowLoad {
+    private fun loadMediaLibraryItem(track: TrackDescriptor, autoPlay: Boolean, holdsSession: Boolean): RowLoad {
         val item = resolveMediaItem(track.id.value) ?: return RowLoad.UNREADABLE
         // Switching from a deeply attenuated local file (<= -6 dB) to a system-played Music library item would jump up
         // to +30 dB because MPMusicPlayerController bypasses the app's output level: cue paused so the listener decides.
@@ -1942,7 +1949,7 @@ internal class IosPlaybackController(
             mediaPlayerStartRequestedAt = uptimeSeconds()
             mediaPlayer.play()
             playing = true
-        } else {
+        } else if (!holdsSession) {
             deactivateAudioSession()
         }
         updateTicker()
@@ -1954,6 +1961,10 @@ internal class IosPlaybackController(
      * Tries each candidate once; unreadable rows are skipped without ever being published. An audio output that will
      * not start (a call in progress) is no row's fault: the row is cued paused instead ([loadFirstPlayableRow]).
      * The listener is told of each row passed over for its file ([playbackFailures]), unless [report] is false.
+     *
+     * The audio session is given back where nothing starts, but not between two rows of a scan that starts one: the
+     * other app would be told to go on and be cut off again. [holdsSession]: another load follows a scan that finds
+     * nothing, or a start follows a paused one, and the caller gives the session back if that comes to nothing.
      */
     private fun loadPlayableFrom(
         startIndex: Int,
@@ -1961,13 +1972,14 @@ internal class IosPlaybackController(
         autoPlay: Boolean,
         wrap: Boolean,
         report: Boolean = true,
+        holdsSession: Boolean = false,
     ): Boolean {
         val loaded = loadFirstPlayableRow(
             candidates = playbackQueueTraversal(queue.size, startIndex, direction, wrap),
             autoPlay = autoPlay,
             load = { candidate, play ->
                 queueIndex = candidate
-                loadCurrentItem(play)
+                loadCurrentItem(play, holdsSession)
             },
             unplayable = { candidate, unsupportedFormat ->
                 val track = queue.getOrNull(candidate)
@@ -1976,8 +1988,12 @@ internal class IosPlaybackController(
                 }
             },
         )
-        if (loaded) return true
-        stopBackendsAndClearCurrent()
+        if (loaded) {
+            // Cued paused although a start was wanted: nothing is about to sound.
+            if (autoPlay && !playing) deactivateAudioSession()
+            return true
+        }
+        stopBackendsAndClearCurrent(releasesSession = !holdsSession)
         return false
     }
 
@@ -1994,8 +2010,12 @@ internal class IosPlaybackController(
             wrap = false,
             // Going back to the row that was playing: nothing here was asked for, so nothing is announced.
             report = false,
+            holdsSession = wasPlaying,
         )
-        if (!restored) return false
+        if (!restored) {
+            deactivateAudioSession()
+            return false
+        }
         if (queueIndex == previousIndex && previousPositionMs > 0L) {
             seekActiveBackend(previousPositionMs)
         }
@@ -2007,7 +2027,7 @@ internal class IosPlaybackController(
     }
 
     /** Stops both native players while a bounded scan considers another candidate. */
-    private fun stopBackendsAfterLoadFailure() {
+    private fun stopBackendsAfterLoadFailure(releasesSession: Boolean = true) {
         pendingAdvance.invalidate()
         gaplessJoin = null
         ++playbackItemGeneration
@@ -2020,13 +2040,13 @@ internal class IosPlaybackController(
         resetTransportFade()
         audioEngine.setOutputSupportsEqualizer(true)
         playing = false
-        deactivateAudioSession()
+        if (releasesSession) deactivateAudioSession()
         updateTicker()
         invalidateNowPlayingInfo()
     }
 
-    private fun stopBackendsAndClearCurrent() {
-        stopBackendsAfterLoadFailure()
+    private fun stopBackendsAndClearCurrent(releasesSession: Boolean = true) {
+        stopBackendsAfterLoadFailure(releasesSession)
         queueIndex = -1
     }
 
