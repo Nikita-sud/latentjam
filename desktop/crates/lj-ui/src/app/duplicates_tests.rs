@@ -2964,6 +2964,22 @@ fn no_song_is_called_unique_before_it_was_compared() {
     tell(&mut a, lj_app_analysis::State::Done, all);
     assert_eq!((a.dups.run, a.dups.scanning), (run, None));
 
+    // Looked for while the analysis takes a library in, as after a tag save: once more at its
+    // end, although no more songs are analysed than before, and only once.
+    tell(&mut a, lj_app_analysis::State::Syncing, all);
+    let _ = a.start_duplicate_scan();
+    for again in [true, false] {
+        let run = a.dups.run;
+        let found = Found {
+            groups: Vec::new(),
+            coverage: a.dups.coverage,
+        };
+        let _ = a.update(dp(Dp::Found(run, Ok(Arc::new(found)))));
+        assert_eq!(a.dups.run, run);
+        tell(&mut a, lj_app_analysis::State::Done, all);
+        assert_eq!(a.dups.scanning.is_some(), again);
+    }
+
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

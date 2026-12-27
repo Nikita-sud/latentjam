@@ -1407,6 +1407,20 @@ impl App {
         )
     }
 
+    /// Whether the stored analysis may change under the finder although as many songs are analysed
+    /// at the end as before: after a tag save a song is known again only once the analysis has
+    /// looked. Asked of the service too, whose word may still be on its way to the window.
+    fn analysis_at_work(&self) -> bool {
+        use lj_app_analysis::State;
+        let at_work = |state: &State| {
+            matches!(
+                state,
+                State::Syncing | State::Loading | State::Running | State::Finishing
+            )
+        };
+        at_work(&self.x.analysis.state) || at_work(&self.deps.analysis.status().state)
+    }
+
     /// Starts the finder over the library as it is now; one that was running stops.
     fn start_duplicate_scan(&mut self) -> Task<Message> {
         if let Some(old) = self.dups.cancel.take() {
@@ -1418,7 +1432,11 @@ impl App {
         // Results describe one library; none stays clickable while the next is assembled.
         self.dups.groups.clear();
         self.dups.failed = false;
-        self.dups.analysed_seen = self.x.analysis.done;
+        self.dups.analysed_seen = if self.analysis_at_work() {
+            0
+        } else {
+            self.x.analysis.done
+        };
         self.dups.scanning = Some(0.0);
         if matches!(self.x.dialog, Some(Dialog::Duplicates(_))) {
             self.x.dialog = None;
