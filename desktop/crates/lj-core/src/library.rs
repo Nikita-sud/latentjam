@@ -805,6 +805,7 @@ fn walk(
             return false;
         }
     };
+    reach.walked(dir);
     let mut entries = Vec::new();
     let mut cut_short = false;
     for entry in rd {

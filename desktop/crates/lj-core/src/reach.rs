@@ -16,6 +16,10 @@
 //! outside every walked folder (its folder was removed from the list, or the list was lost) is
 //! not vouched for and is kept, as the phone keeps the analysis of a folder it no longer shows.
 //!
+//! A drive is the exception. Unmounted, its folder is taken away from where the system puts drives
+//! (`/Volumes`, `/media`, `/run/media`, `/mnt`), and with one of those listed that is no deletion:
+//! of a folder there on the way to a drive, or a drive's own, only what the scan walked counts.
+//!
 //! What the window says of a listed folder follows why its tracks were kept: one that could not
 //! be read (all of it, or a folder or file in it) is *away*; one that was read whole but showed
 //! nothing where known tracks were (emptied, or a mount point left empty) is *emptied*: it can
@@ -45,6 +49,10 @@ pub struct ScanReach {
     /// Keys of files that are away, sorted.
     #[serde(default)]
     away_files: Vec<String>,
+    /// Key prefixes of the folders walked where the system puts drives, the drives' own among
+    /// them, sorted.
+    #[serde(default)]
+    drives: Vec<String>,
     /// Key prefixes of the away folders whose listing failed or was cut short (or that could not
     /// be looked at), sorted: `away_dirs` less the ones that only listed nothing.
     #[serde(skip)]
@@ -57,6 +65,25 @@ pub struct ScanReach {
     /// them (or the folder itself) was read and showed nothing.
     #[serde(skip)]
     emptied_folders: Vec<PathBuf>,
+}
+
+/// How many leading names of `path` lead to the folder of a drive, where the system puts them
+/// (`volume_depth` of the playlists' paths is the same).
+fn names_to_drive(path: &str) -> usize {
+    if cfg!(windows) {
+        return 0;
+    }
+    let mut names = path.split(MAIN_SEPARATOR).skip(1);
+    let (first, second) = (names.next(), names.next());
+    if cfg!(target_os = "macos") {
+        return if first == Some("Volumes") { 2 } else { 0 };
+    }
+    match (first, second) {
+        (Some("media"), _) => 3,
+        (Some("run"), Some("media")) => 4,
+        (Some("mnt"), _) => 2,
+        _ => 0,
+    }
 }
 
 /// The key prefix every path under `dir` starts with: its key and a separator.
@@ -97,13 +124,43 @@ impl ScanReach {
         {
             return false;
         }
-        !id.char_indices()
+        let away = id
+            .char_indices()
             .filter(|&(_, c)| c == MAIN_SEPARATOR)
             .any(|(i, _)| {
                 let prefix = &id[..=i];
                 self.away_dirs
                     .binary_search_by(|k| k.as_str().cmp(prefix))
                     .is_ok()
+            });
+        !away && !self.drive_away(id)
+    }
+
+    /// Whether `id` is on a drive that is not there: a folder on the way down to it, under a
+    /// walked one and no deeper than a drive's own, was not seen.
+    fn drive_away(&self, id: &str) -> bool {
+        let depth = names_to_drive(id);
+        if depth == 0 {
+            return false;
+        }
+        let above = (self.roots.iter())
+            .filter(|r| id.starts_with(r.as_str()))
+            .map(|r| r.len())
+            .min();
+        let Some(above) = above else {
+            return false;
+        };
+        // The first separator is the one before the first name.
+        id.char_indices()
+            .filter(|&(_, c)| c == MAIN_SEPARATOR)
+            .take(depth + 1)
+            .map(|(i, _)| &id[..=i])
+            .any(|dir| {
+                dir.len() > above
+                    && self
+                        .drives
+                        .binary_search_by(|k| k.as_str().cmp(dir))
+                        .is_err()
             })
     }
 
@@ -159,6 +216,8 @@ pub(crate) struct ReachBuilder {
     /// Folders read whole that showed nothing (away too, for what is kept).
     empty_dirs: Vec<String>,
     away_files: Vec<String>,
+    /// Folders walked where drives are.
+    drives: Vec<String>,
     /// Roots whose own listing failed.
     unreadable_roots: Vec<PathBuf>,
 }
@@ -166,6 +225,17 @@ pub(crate) struct ReachBuilder {
 impl ReachBuilder {
     pub(crate) fn root(&mut self, dir: &Path) {
         self.roots.push((dir.to_path_buf(), dir_prefix(dir)));
+    }
+
+    /// A folder that is there and is being walked.
+    pub(crate) fn walked(&mut self, dir: &Path) {
+        // Few folders are so high up; the rest need no key made.
+        if !cfg!(windows) && dir.components().count() <= 5 {
+            let prefix = dir_prefix(dir);
+            if names_to_drive(&prefix) > 0 {
+                self.drives.push(prefix);
+            }
+        }
     }
 
     pub(crate) fn away_dir(&mut self, dir: &Path) {
@@ -198,6 +268,8 @@ impl ReachBuilder {
         self.away_dirs.dedup();
         self.away_files.sort_unstable();
         self.away_files.dedup();
+        self.drives.sort_unstable();
+        self.drives.dedup();
         let (root_dirs, roots) = self.roots.into_iter().unzip();
         ScanReach {
             whole: false,
@@ -205,6 +277,7 @@ impl ReachBuilder {
             root_dirs,
             away_dirs: self.away_dirs,
             away_files: self.away_files,
+            drives: self.drives,
             unseen_dirs,
             away_folders: self.unreadable_roots,
             emptied_folders: Vec::new(),
@@ -232,7 +305,8 @@ impl ScanReach {
                 self.unseen_dirs
                     .binary_search_by(|k| k.as_str().cmp(&id[..=i]))
                     .is_ok()
-            });
+            })
+            || self.drive_away(id);
         for (dir, prefix) in self.root_dirs.iter().zip(&self.roots) {
             if !id.starts_with(prefix.as_str()) || self.away_folders.contains(dir) {
                 continue;
@@ -245,5 +319,56 @@ impl ScanReach {
                 self.emptied_folders.push(dir.clone());
             }
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    /// With the folder above the drives in the list, a drive taken out leaves no folder behind:
+    /// its songs are away, not deleted.
+    #[test]
+    fn a_drive_whose_folder_went_with_it_is_away() {
+        #[cfg(target_os = "macos")]
+        let places = [("/Volumes", "/Volumes/One", "/Volumes/Two")];
+        #[cfg(not(target_os = "macos"))]
+        let places = [
+            ("/run/media/me", "/run/media/me/one", "/run/media/me/two"),
+            ("/media", "/media/me/one", "/media/me/two"),
+            ("/mnt", "/mnt/one", "/mnt/two"),
+        ];
+        let id = |path: String| pathcodec::key(Path::new(&path));
+        for (root, here, gone) in places {
+            let mut b = ReachBuilder::default();
+            b.root(Path::new(root));
+            for dir in Path::new(here).ancestors() {
+                if dir.starts_with(root) {
+                    b.walked(dir);
+                }
+            }
+            b.walked(&Path::new(here).join("Album"));
+            let mut r = b.finish();
+            let away = id(format!("{gone}/Album/a.mp3"));
+            assert!(!r.vouches_gone(&away), "{root}");
+            assert!(!r.vouches_gone(&id(format!("{gone}/a.mp3"))), "{root}");
+            // On the drive that is there, a deleted file or folder is one.
+            assert!(r.vouches_gone(&id(format!("{here}/a.mp3"))), "{root}");
+            assert!(r.vouches_gone(&id(format!("{here}/Other/a.mp3"))), "{root}");
+            r.keep(&away);
+            assert_eq!(r.away_folders(), [PathBuf::from(root)]);
+            assert!(r.emptied_folders().is_empty());
+            // The drive itself in the list: found by its own folder, as ever.
+            let mut b = ReachBuilder::default();
+            b.root(Path::new(here));
+            b.walked(Path::new(here));
+            assert!(b.finish().vouches_gone(&id(format!("{here}/Other/a.mp3"))));
+        }
+        // Elsewhere a folder that is gone was deleted.
+        let mut b = ReachBuilder::default();
+        b.root(Path::new("/home/me/Music"));
+        b.walked(Path::new("/home/me/Music"));
+        let r = b.finish();
+        assert!(r.vouches_gone(&id("/home/me/Music/Album/a.mp3".into())));
     }
 }
