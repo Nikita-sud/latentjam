@@ -45,6 +45,10 @@ class AltStoreSourceTest(unittest.TestCase):
         newest = altstore.source(PROJECT, self.releases())["apps"][0]["versions"][0]
         self.assertEqual(f"v{VERSION} fixes #1.", newest["localizedDescription"])
 
+    def test_a_quoted_warning_for_apk_users_is_not_the_description(self):
+        self.assertEqual("Many fixes.", altstore.plain("> **APK users:** reinstall.\n>\n> 1. Export.\n\nMany **fixes**.\n\n### Fixed"))
+        self.assertEqual("", altstore.plain("> Only a quote."))
+
     def test_privacy_strings_come_from_info_plist(self):
         privacy = altstore.source(PROJECT, self.releases())["apps"][0]["appPermissions"]["privacy"]
         self.assertIn("NSAppleMusicUsageDescription", privacy)
