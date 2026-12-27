@@ -79,9 +79,12 @@ internal object LastFmCsvReader {
         val records = Records(bytes)
         var layout: Layout? = null
         var first = true
+        // Whether a row, not the header, came before: only the first can be the track that was playing.
+        var rowsBefore = false
         while (true) {
             val fields = records.next() ?: return
             if (fields === Records.TOO_LONG) {
+                rowsBefore = true
                 onUnreadable()
                 continue
             }
@@ -92,10 +95,13 @@ internal object LastFmCsvReader {
                 if (layout != null) continue
             }
             val row = (layout?.let { rowOf(fields, it) } ?: if (layout == null) headerless(fields) else null)
+            val firstRow = !rowsBefore
+            rowsBefore = true
             when {
                 row == null -> onUnreadable()
-                // The track playing when the file was saved: no listen yet.
-                row.date.isEmpty() && row.seconds == null -> Unit
+                // The track playing when the file was saved comes first: no listen yet. Further down a row without its
+                // date is a listen that cannot be read.
+                row.date.isEmpty() && row.seconds == null -> if (!firstRow) onUnreadable()
                 else -> {
                     val seconds = row.seconds ?: dateSeconds(row.date)
                     if (seconds == null || seconds < SCROBBLING_BEGAN_SECONDS) {
