@@ -16,8 +16,8 @@ import org.koin.core.module.Module
 
 /**
  * The device's listening record: fuel for the For You page and the future
- * personalized predictor. Local-only by design (privacy-first — events never
- * leave the device).
+ * personalized predictor. It leaves the device only in what the listener asks for: a backup file, or the
+ * folder they chose for sync between their devices.
  */
 public interface ListeningHistory {
 

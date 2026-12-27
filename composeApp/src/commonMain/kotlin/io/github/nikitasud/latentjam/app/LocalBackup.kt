@@ -5,6 +5,9 @@
 package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.smart.associateByIdValue
+import io.github.nikitasud.latentjam.app.sync.SongFacts
+import io.github.nikitasud.latentjam.app.sync.listenKey
+import io.github.nikitasud.latentjam.app.sync.songFacts
 import io.github.nikitasud.latentjam.history.Favorites
 import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.ListenOrigin
@@ -1726,7 +1729,7 @@ internal class LocalBackupService(
                         maxEvents = LocalBackupCodec.MAX_HISTORY_EVENTS,
                     ) { existing, restored ->
                         // Both, or a listen whose move is noted and not made yet would stand here twice.
-                        mergeHistoryLog(existing.movedSince(mark), restored.movedSince(mark))
+                        mergeHistoryLog(existing.movedSince(mark), restored.movedSince(mark), currentTracks)
                     }
                 }
                 completed += LocalBackupSection.LISTENING_HISTORY
@@ -2361,7 +2364,8 @@ internal class LocalBackupService(
     private fun mergeHistoryLog(
         existing: List<ListenEvent>,
         imported: List<ListenEvent>,
-    ): List<ListenEvent> = (existing + imported)
+        tracks: List<TrackDescriptor>,
+    ): List<ListenEvent> = (existing + unknownListens(existing, imported, tracks))
         .distinctBy { event ->
             val origin = event.origin
             if (event.isImported && event.trackId.value.isOggPath()) {
@@ -2373,6 +2377,21 @@ internal class LocalBackupService(
             }
         }
         .sortedBy(ListenEvent::startedAtMs)
+
+    /**
+     * Those of [imported] that are not in the log as another copy's listens. Sync brings another device's listens before
+     * its backup is restored here, and either may count one for another copy of the song.
+     */
+    private fun unknownListens(existing: List<ListenEvent>, imported: List<ListenEvent>, tracks: List<TrackDescriptor>): List<ListenEvent> {
+        val byId = tracks.associateBy { it.id }
+        val facts = HashMap<TrackId, SongFacts>()
+        fun key(event: ListenEvent) = listenKey(
+            event,
+            facts.getOrPut(event.trackId) { byId[event.trackId]?.let(::songFacts) ?: SongFacts(event.trackId.value, null, null, null) },
+        )
+        val known = existing.mapTo(HashSet(existing.size * 2), ::key)
+        return imported.filter { key(it) !in known }
+    }
 
     /**
      * A restored playlist joins the stored one that has its id. One without such a twin joins the first stored

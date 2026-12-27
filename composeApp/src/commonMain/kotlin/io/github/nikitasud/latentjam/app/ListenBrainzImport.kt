@@ -568,6 +568,8 @@ internal class ListenBrainzImporter(
      * track and no longer stood beside it. It is written to the kept track, as a play of the copy is.
      */
     private val mergedInto: (copy: TrackId, shown: (TrackId) -> Boolean) -> TrackId = { copy, _ -> copy },
+    /** See AppGraph.libraryEdits. */
+    private val edits: Mutex = Mutex(),
 ) {
     /**
      * Reads [source] (closed here), matches and merges. Parsing runs on the default dispatcher;
@@ -625,16 +627,19 @@ internal class ListenBrainzImporter(
         var alreadyPresent = matched.duplicates.toInt()
         var overLimit = matched.trimmed.toInt()
         if (candidates.isNotEmpty()) {
-            history.merge(imported = emptyList(), maxEvents = maxHistoryEvents) { existing, _ ->
-                val fold = fold(existing, candidates, matcher.tracks, matcher.groups, summary.minutePrecision, writtenAs) {
-                    ListenMoves.since(mark, it)
+            // Not between sync's look at the log and its writing: it may bring the same listens from another device.
+            edits.withLock {
+                history.merge(imported = emptyList(), maxEvents = maxHistoryEvents) { existing, _ ->
+                    val fold = fold(existing, candidates, matcher.tracks, matcher.groups, summary.minutePrecision, writtenAs) {
+                        ListenMoves.since(mark, it)
+                    }
+                    imported = fold.added.size
+                    songs = fold.songs
+                    alreadyPresent = matched.duplicates.toInt() + fold.alreadyPresent
+                    overLimit = matched.trimmed.toInt() + fold.overLimit
+                    // A stable sort: a listen recorded here keeps its place before an import at the same millisecond.
+                    if (fold.added.isEmpty()) existing else (existing + fold.added).sortedBy(ListenEvent::startedAtMs)
                 }
-                imported = fold.added.size
-                songs = fold.songs
-                alreadyPresent = matched.duplicates.toInt() + fold.alreadyPresent
-                overLimit = matched.trimmed.toInt() + fold.overLimit
-                // A stable sort: a listen recorded here keeps its place before an import at the same millisecond.
-                if (fold.added.isEmpty()) existing else (existing + fold.added).sortedBy(ListenEvent::startedAtMs)
             }
         }
         return ListenBrainzImportReport(

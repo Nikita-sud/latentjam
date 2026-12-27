@@ -1569,6 +1569,25 @@ internal class LocalBackupTest {
     }
 
     @Test
+    fun aListenTheLogHasForAnotherCopyIsNotAddedAgain() = runTest {
+        val copy = track("copy", "Song", "Artist", "Single", 120_000)
+        val other = track("other", "Song", "Artist", "Album", 120_000)
+        val fixture = fixture(listOf(copy, other))
+        fixture.history.record(event(copy.id, 100))
+        val snapshot = emptySnapshot().copy(
+            tracks = listOf(other.toReference()),
+            listeningHistory = listOf(event(other.id, 100).toBackup(), event(other.id, 200).toBackup()),
+        )
+
+        fixture.service.restore(snapshot, LocalBackupRestoreMode.MERGE)
+
+        assertContentEquals(
+            listOf(event(copy.id, 100), event(other.id, 200)),
+            fixture.history.recentEvents(Int.MAX_VALUE).asReversed(),
+        )
+    }
+
+    @Test
     fun mergingItsOwnBackupLeavesTwoPlaylistsOfOneNameAsTheyWere() = runTest {
         val a = track("a", "A", "Artist", "Album", 120_000)
         val b = track("b", "B", "Artist", "Album", 130_000)

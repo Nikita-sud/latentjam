@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">المزامنة عبر مجلد</string>
+    <string name="sync_body">تجعل قوائم التشغيل والمفضلة وسجل الاستماع متطابقة على أجهزتك. لا يملك LatentJam اتصالًا بالإنترنت: فهو يقرأ ويكتب فقط في مجلد تختاره. ويجب أن ينقل تطبيق آخر، مثل Syncthing، هذا المجلد بين الأجهزة في الاتجاهين. لا تُنسخ ملفات الموسيقى.</string>
+    <string name="sync_warning">تُكتب أسماء قوائم التشغيل والأغاني، وما استمعت إليه ومتى، في هذا المجلد كملفات غير مشفّرة. ويمكن لكل تطبيق وشخص وجهاز يستطيع فتح المجلد أن يقرأها. كما يُحتسب ما استمعت إليه على الأجهزة الأخرى في الإحصائيات وفي SMART.</string>
+    <string name="sync_choose">اختيار مجلد</string>
+    <string name="sync_change">تغيير المجلد</string>
+    <string name="sync_folder">المجلد: %1$s</string>
+    <string name="sync_now">مزامنة الآن</string>
+    <string name="sync_running">جارٍ المزامنة…</string>
+    <string name="sync_done">محتوى هذا الجهاز ومحتوى المجلد متطابقان.</string>
+    <string name="sync_no_devices">لم يكتب أي جهاز آخر في هذا المجلد بعد.</string>
+    <string name="sync_no_access">لم يعد بإمكان LatentJam فتح هذا المجلد. اختره مرة أخرى.</string>
+    <string name="sync_folder_missing">هذا المجلد غير موجود الآن. أعد بطاقة الذاكرة أو اختر مجلدًا آخر.</string>
+    <string name="sync_failed">تعذّرت القراءة من المجلد أو الكتابة فيه. سيحاول LatentJam مرة أخرى.</string>
+    <string name="sync_no_library">لم يُعثر على أي أغانٍ على هذا الجهاز بعد، لذلك لم يُنقل إليه شيء من الأجهزة الأخرى.</string>
+    <string name="sync_later_version">يوجد على جهاز آخر إصدار أحدث من LatentJam. حدّث التطبيق على هذا الجهاز.</string>
+    <string name="sync_unreadable">بعض الملفات تالفة أو لم تصل كاملة. سيحاول LatentJam قراءتها مرة أخرى.</string>
+    <string name="sync_listens_waiting">لا يتسع هذا الجهاز لكل سجل الاستماع من الأجهزة الأخرى.</string>
+    <string name="sync_turn_off">إيقاف المزامنة</string>
+    <string name="sync_turn_off_body">ما وصل بالفعل يبقى على هذا الجهاز. إذا حذفت ملفات هذا الجهاز، فقد تبقى نسخ منها على الأجهزة الأخرى.</string>
+    <string name="sync_keep_files">الاحتفاظ بالملفات</string>
+    <string name="sync_delete_files">حذف ملفات هذا الجهاز</string>
+    <string name="sync_privacy_note">المزامنة مفعّلة: تُكتب قوائم التشغيل والمفضلة وسجل الاستماع أيضًا في المجلد الذي اخترته.</string>
+    <string name="sync_clear_note">تحتفظ الأجهزة الأخرى المشمولة بالمزامنة بسجلها.</string>
+    <string name="sync_history_off">لا يُحفظ سجل الاستماع على هذا الجهاز، لذلك لا تتم مزامنته.</string>
+    <string name="sync_turn_off_others">تحتوي ملفات الأجهزة الأخرى في هذا المجلد أيضًا على ما تلقّته من هذا الجهاز.</string>
+    <string name="sync_delete_failed">تعذّر حذف الملفات، لذلك لا تزال المزامنة مفعّلة.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="zero">في قوائم %1$s: %2$d مقطع صوتي غير موجود على هذا الجهاز</item>
+        <item quantity="one">في قوائم %1$s: %2$d مقطع صوتي غير موجود على هذا الجهاز</item>
+        <item quantity="two">في قوائم %1$s: %2$d مقطعان صوتيان غير موجودين على هذا الجهاز</item>
+        <item quantity="few">في قوائم %1$s: %2$d مقاطع صوتية غير موجودة على هذا الجهاز</item>
+        <item quantity="many">في قوائم %1$s: %2$d مقطعًا صوتيًا غير موجودة على هذا الجهاز</item>
+        <item quantity="other">في قوائم %1$s: %2$d مقطع صوتي غير موجودة على هذا الجهاز</item>
+    </plurals>
+</resources>

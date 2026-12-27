@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">סנכרון דרך תיקייה</string>
+    <string name="sync_body">הפלייליסטים, המועדפים והיסטוריית ההאזנה נשארים זהים בכל המכשירים שלך. לאפליקציית LatentJam אין גישה לאינטרנט: היא רק קוראת וכותבת בתיקייה שבחרת. אפליקציה אחרת, כמו Syncthing, צריכה להעביר את התיקייה בין המכשירים, בשני הכיוונים. קובצי המוזיקה לא מועתקים.</string>
+    <string name="sync_warning">שמות הפלייליסטים והשירים, וגם מה ניגנת ומתי, נכתבים בתיקייה הזו כקבצים לא מוצפנים. כל אפליקציה, אדם או מכשיר שיכולים לפתוח את התיקייה יכולים לקרוא אותם. מה שניגנת במכשירים אחרים נספר גם בסטטיסטיקה וב־SMART.</string>
+    <string name="sync_choose">בחירת תיקייה</string>
+    <string name="sync_change">החלפת תיקייה</string>
+    <string name="sync_folder">תיקייה: %1$s</string>
+    <string name="sync_now">סנכרון עכשיו</string>
+    <string name="sync_running">מתבצע סנכרון…</string>
+    <string name="sync_done">המכשיר הזה והתיקייה תואמים.</string>
+    <string name="sync_no_devices">אף מכשיר אחר עוד לא כתב בתיקייה הזו.</string>
+    <string name="sync_no_access">אפליקציית LatentJam כבר לא יכולה לפתוח את התיקייה הזו. יש לבחור אותה שוב.</string>
+    <string name="sync_folder_missing">התיקייה הזו לא נמצאת כרגע. יש להחזיר את כרטיס הזיכרון או לבחור תיקייה אחרת.</string>
+    <string name="sync_failed">לא ניתן היה לקרוא מהתיקייה או לכתוב בה. אפליקציית LatentJam תנסה שוב.</string>
+    <string name="sync_no_library">עדיין לא נמצאו שירים במכשיר הזה, ולכן לא הועבר אליו דבר ממכשירים אחרים.</string>
+    <string name="sync_later_version">במכשיר אחר יש גרסה חדשה יותר של LatentJam. יש לעדכן את האפליקציה במכשיר הזה.</string>
+    <string name="sync_unreadable">חלק מהקבצים פגומים או לא הגיעו בשלמותם. אפליקציית LatentJam תנסה לקרוא אותם שוב.</string>
+    <string name="sync_listens_waiting">לא כל היסטוריית ההאזנה ממכשירים אחרים נכנסת במכשיר הזה.</string>
+    <string name="sync_turn_off">כיבוי הסנכרון</string>
+    <string name="sync_turn_off_body">מה שכבר הגיע נשאר במכשיר הזה. גם אחרי מחיקת הקבצים של המכשיר הזה, עותקים שלהם עלולים להישאר במכשירים אחרים.</string>
+    <string name="sync_keep_files">השארת הקבצים</string>
+    <string name="sync_delete_files">מחיקת הקבצים של המכשיר הזה</string>
+    <string name="sync_privacy_note">הסנכרון פועל: הפלייליסטים, המועדפים והיסטוריית ההאזנה נכתבים גם בתיקייה שבחרת.</string>
+    <string name="sync_clear_note">במכשירים האחרים שבסנכרון ההיסטוריה נשארת.</string>
+    <string name="sync_history_off">היסטוריית ההאזנה לא נשמרת במכשיר הזה, ולכן היא לא מסונכרנת.</string>
+    <string name="sync_turn_off_others">הקבצים של מכשירים אחרים בתיקייה הזו מכילים גם את מה שהם קיבלו מהמכשיר הזה.</string>
+    <string name="sync_delete_failed">לא ניתן היה למחוק את הקבצים, ולכן הסנכרון עדיין פועל.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">ברשימות של %1$s: %2$d שיר לא נמצא במכשיר הזה</item>
+        <item quantity="two">ברשימות של %1$s: %2$d שירים לא נמצאים במכשיר הזה</item>
+        <item quantity="other">ברשימות של %1$s: %2$d שירים לא נמצאים במכשיר הזה</item>
+    </plurals>
+</resources>

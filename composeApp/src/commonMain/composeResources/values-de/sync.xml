@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Über einen Ordner synchronisieren</string>
+    <string name="sync_body">Hält Playlists, Favoriten und Wiedergabeverlauf auf deinen Geräten gleich. LatentJam hat keinen Internetzugriff: Es liest und schreibt nur in einem Ordner, den du auswählst. Eine andere App, zum Beispiel Syncthing, muss diesen Ordner zwischen den Geräten übertragen, und zwar in beide Richtungen. Musikdateien werden nicht kopiert.</string>
+    <string name="sync_warning">Die Namen von Playlists und Titeln sowie was du wann gehört hast, werden unverschlüsselt in diesen Ordner geschrieben. Jede App, jede Person und jedes Gerät mit Zugriff auf den Ordner kann diese Dateien lesen. Was du auf anderen Geräten gehört hast, zählt auch für die Statistik und SMART.</string>
+    <string name="sync_choose">Ordner auswählen</string>
+    <string name="sync_change">Ordner ändern</string>
+    <string name="sync_folder">Ordner: %1$s</string>
+    <string name="sync_now">Jetzt synchronisieren</string>
+    <string name="sync_running">Wird synchronisiert…</string>
+    <string name="sync_done">Dieses Gerät und der Ordner stimmen überein.</string>
+    <string name="sync_no_devices">Noch kein anderes Gerät hat in diesen Ordner geschrieben.</string>
+    <string name="sync_no_access">LatentJam kann diesen Ordner nicht mehr öffnen. Wähle ihn erneut aus.</string>
+    <string name="sync_folder_missing">Dieser Ordner ist gerade nicht vorhanden. Setze die Speicherkarte wieder ein oder wähle einen anderen Ordner.</string>
+    <string name="sync_failed">Der Ordner konnte nicht gelesen oder beschrieben werden. LatentJam versucht es später erneut.</string>
+    <string name="sync_no_library">Auf diesem Gerät wurden noch keine Titel gefunden, daher wurde nichts von anderen Geräten übernommen.</string>
+    <string name="sync_later_version">Ein anderes Gerät hat eine neuere Version von LatentJam. Aktualisiere die App auf diesem Gerät.</string>
+    <string name="sync_unreadable">Einige Dateien sind beschädigt oder nicht vollständig angekommen. LatentJam versucht es mit ihnen erneut.</string>
+    <string name="sync_listens_waiting">Der Wiedergabeverlauf der anderen Geräte passt nicht vollständig auf dieses Gerät.</string>
+    <string name="sync_turn_off">Synchronisierung ausschalten</string>
+    <string name="sync_turn_off_body">Was bereits angekommen ist, bleibt auf diesem Gerät. Wenn du die Dateien dieses Geräts löschst, können Kopien auf anderen Geräten bleiben.</string>
+    <string name="sync_keep_files">Dateien behalten</string>
+    <string name="sync_delete_files">Dateien dieses Geräts löschen</string>
+    <string name="sync_privacy_note">Die Synchronisierung ist an: Playlists, Favoriten und Wiedergabeverlauf werden auch in den von dir gewählten Ordner geschrieben.</string>
+    <string name="sync_clear_note">Andere synchronisierte Geräte behalten ihren Verlauf.</string>
+    <string name="sync_history_off">Der Wiedergabeverlauf wird auf diesem Gerät nicht gespeichert und daher nicht synchronisiert.</string>
+    <string name="sync_turn_off_others">Die Dateien anderer Geräte in diesem Ordner enthalten auch, was sie von diesem Gerät erhalten haben.</string>
+    <string name="sync_delete_failed">Die Dateien konnten nicht gelöscht werden, daher ist die Synchronisierung noch an.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d Titel aus seinen Listen ist nicht auf diesem Gerät</item>
+        <item quantity="other">%1$s: %2$d Titel aus seinen Listen sind nicht auf diesem Gerät</item>
+    </plurals>
+</resources>

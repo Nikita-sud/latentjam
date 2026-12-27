@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
  * Tracks the listener marked as favourites, newest first.
  *
  * Deliberately track-id based and device-local, like the rest of this module: hearts are strong
- * personal signal and leave the phone only in a local backup file the listener writes themselves.
+ * personal signal and leave the phone only in a backup file or the sync folder the listener chose themselves.
  */
 public interface Favorites {
 

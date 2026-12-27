@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import io.github.nikitasud.latentjam.app.sync.AndroidSyncPlace
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +41,7 @@ internal actual fun rememberLyricsFolderControls(onRefused: () -> Unit): LyricsF
     }
     return remember(trees, picker, store) {
         LyricsFolderControls(
-            folders = trees.map { LyricsFolder(it, lyricsFolderLabel(it)) },
+            folders = trees.map { LyricsFolder(it, storageFolderLabel(it)) },
             add = {
                 if (!open[0]) try {
                     open[0] = true
@@ -70,7 +71,7 @@ internal actual fun rememberLyricsSourcesRevision(): String {
  * The storage path the picked folder stands for — `Music/Lyrics`, or `1A2B-3C4D/Music` on an SD
  * card — which is what the listener recognises from the picker. A whole volume shows as its id.
  */
-private fun lyricsFolderLabel(tree: String): String {
+internal fun storageFolderLabel(tree: String): String {
     val documentId = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(tree)) }.getOrNull() ?: return tree
     val volume = documentId.substringBefore(':')
     val path = documentId.substringAfter(':', missingDelimiterValue = "")
@@ -110,7 +111,8 @@ internal class LyricsFolderStore private constructor(private val context: Contex
 
     /** Gives the folder's access back to the system and forgets it. */
     fun release(tree: String) {
-        try {
+        // The system keeps one grant for a folder whoever asked for it: sync of the same folder still needs the reading.
+        if (!AndroidSyncPlace.uses(context, tree)) try {
             context.contentResolver.releasePersistableUriPermission(
                 Uri.parse(tree),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,

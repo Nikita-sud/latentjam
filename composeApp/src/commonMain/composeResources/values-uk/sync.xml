@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Синхронізація через теку</string>
+    <string name="sync_body">Плейлисти, улюблені та історія прослуховувань стають однаковими на ваших пристроях. LatentJam не має доступу до інтернету: програма лише читає вибрану вами теку й записує в неї. Переносити цю теку між пристроями, в обидва боки, має інша програма, наприклад Syncthing. Музичні файли не копіюються.</string>
+    <string name="sync_warning">Назви плейлистів і треків, а також що й коли ви слухали, записуються в цю теку незашифрованими файлами. Їх може прочитати будь-яка програма, людина чи пристрій із доступом до теки. Прослухане на інших пристроях теж враховується в статистиці та SMART.</string>
+    <string name="sync_choose">Вибрати теку</string>
+    <string name="sync_change">Змінити теку</string>
+    <string name="sync_folder">Тека: %1$s</string>
+    <string name="sync_now">Синхронізувати</string>
+    <string name="sync_running">Синхронізація…</string>
+    <string name="sync_done">Дані на цьому пристрої й у теці збігаються.</string>
+    <string name="sync_no_devices">Інші пристрої ще нічого не записали в цю теку.</string>
+    <string name="sync_no_access">LatentJam більше не може відкрити цю теку. Виберіть її знову.</string>
+    <string name="sync_folder_missing">Зараз цієї теки немає. Поверніть карту пам’яті або виберіть іншу теку.</string>
+    <string name="sync_failed">Не вдалося прочитати теку або записати в неї. LatentJam спробує ще раз.</string>
+    <string name="sync_no_library">На цьому пристрої ще не знайдено треків, тому з інших пристроїв нічого не перенесено.</string>
+    <string name="sync_later_version">На іншому пристрої новіша версія LatentJam. Оновіть програму на цьому.</string>
+    <string name="sync_unreadable">Деякі файли пошкоджені або надійшли не повністю. LatentJam спробує прочитати їх ще раз.</string>
+    <string name="sync_listens_waiting">Історія прослуховувань з інших пристроїв не вміщується на цьому пристрої повністю.</string>
+    <string name="sync_turn_off">Вимкнути синхронізацію</string>
+    <string name="sync_turn_off_body">Усе, що вже надійшло, залишиться на цьому пристрої. Якщо видалити файли цього пристрою, їхні копії на інших пристроях можуть залишитися.</string>
+    <string name="sync_keep_files">Залишити файли</string>
+    <string name="sync_delete_files">Видалити файли цього пристрою</string>
+    <string name="sync_privacy_note">Синхронізацію ввімкнено: плейлисти, улюблені та історія прослуховувань записуються і у вибрану вами теку.</string>
+    <string name="sync_clear_note">На інших синхронізованих пристроях історія залишиться.</string>
+    <string name="sync_history_off">Історія прослуховувань не зберігається на цьому пристрої, тому не синхронізується.</string>
+    <string name="sync_turn_off_others">Файли інших пристроїв у цій теці містять і те, що вони отримали від цього пристрою.</string>
+    <string name="sync_delete_failed">Не вдалося видалити файли, тому синхронізацію досі ввімкнено.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d трек із його списків відсутній на цьому пристрої</item>
+        <item quantity="few">%1$s: %2$d треки з його списків відсутні на цьому пристрої</item>
+        <item quantity="many">%1$s: %2$d треків із його списків відсутні на цьому пристрої</item>
+        <item quantity="other">%1$s: %2$d трека з його списків відсутні на цьому пристрої</item>
+    </plurals>
+</resources>

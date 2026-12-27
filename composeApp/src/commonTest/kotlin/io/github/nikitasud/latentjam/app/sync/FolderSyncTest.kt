@@ -1,0 +1,964 @@
+/*
+ * Copyright (c) 2026 LatentJam Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package io.github.nikitasud.latentjam.app.sync
+
+import io.github.nikitasud.latentjam.smart.TrackId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.runTest
+
+class FolderSyncTest {
+    private val clock = TestClock()
+
+    private fun device(name: String, seed: Int, vararg titles: String) =
+        TestDevice(name, clock, seed).also { device -> titles.forEach { device.add(it) } }
+
+    @Test
+    fun twoDevicesEndWithTheSameHeartsListsAndListens() = runTest {
+        val a = device("phone", 1, "X", "Y", "Z")
+        val b = device("tablet", 2, "Z", "Y", "X")
+        a.heart("X")
+        a.newList("Gym", "X", "Y")
+        a.listen("X", clock.next())
+        clock.next()
+        b.heart("Y")
+        b.newList("Walk", "Z")
+        b.listen("Z", clock.next())
+        settle(a, b)
+        for (device in listOf(a, b)) {
+            assertEquals(setOf("X", "Y"), device.hearts().toSet())
+            assertEquals(mapOf("Gym" to listOf("X", "Y"), "Walk" to listOf("Z")), device.lists())
+            assertEquals(listOf("X", "Z"), device.listens().map { it.first })
+        }
+    }
+
+    @Test
+    fun aSecondPassWritesNothing() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.newList("Gym", "Y", "X")
+        a.listen("Y", clock.next())
+        settle(a, b)
+        val writes = a.folder.writes + b.folder.writes
+        val listsBefore = b.playlists.revision.value
+        repeat(3) {
+            clock.next(60_000)
+            a.sync.pass()
+            b.sync.pass()
+            carry(a, b)
+        }
+        assertEquals(writes, a.folder.writes + b.folder.writes)
+        assertEquals(listsBefore, b.playlists.revision.value)
+        assertEquals(1, b.listens().size)
+    }
+
+    @Test
+    fun aHeartTakenBackStaysAwayEvenWhenAnOldDeviceComesLate() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        val c = device("old", 3, "X")
+        a.heart("X")
+        settle(a, b, c)
+        clock.next()
+        b.heart("X")
+        settle(a, b)
+        assertEquals(emptyList(), a.hearts())
+        clock.next()
+        settle(a, b, c)
+        for (device in listOf(a, b, c)) assertEquals(emptyList(), device.hearts())
+    }
+
+    @Test
+    fun songsAddedOnBothSidesOfOneListAreBothKept() = runTest {
+        val a = device("phone", 1, "U", "V", "W", "X")
+        val b = device("tablet", 2, "U", "V", "W", "X")
+        a.newList("Gym", "U", "V")
+        settle(a, b)
+        a.addTo("Gym", "W")
+        clock.next()
+        b.addTo("Gym", "X")
+        settle(a, b)
+        assertEquals(setOf("U", "V", "W", "X"), a.lists().getValue("Gym").toSet())
+        assertEquals(a.lists(), b.lists())
+    }
+
+    @Test
+    fun aRowMovedHereAndRemovedThereIsRemoved() = runTest {
+        val a = device("phone", 1, "U", "V", "W")
+        val b = device("tablet", 2, "U", "V", "W")
+        a.newList("Gym", "U", "V", "W")
+        settle(a, b)
+        b.removeFrom("Gym", "U")
+        clock.next()
+        a.reorder("Gym", "V", "W", "U")
+        settle(a, b)
+        assertEquals(listOf("V", "W"), a.lists()["Gym"])
+        assertEquals(a.lists(), b.lists())
+    }
+
+    @Test
+    fun oneDraggedRowChangesOnlyItsOwnPlace() = runTest {
+        val a = device("phone", 1, "1", "2", "3", "4", "5")
+        val b = device("tablet", 2, "1", "2", "3", "4", "5")
+        a.newList("Gym", "1", "2", "3", "4", "5")
+        settle(a, b)
+        a.reorder("Gym", "5", "1", "2", "3", "4")
+        clock.next()
+        b.reorder("Gym", "1", "3", "2", "4", "5")
+        settle(a, b)
+        assertEquals(a.lists(), b.lists())
+        val order = a.lists().getValue("Gym")
+        assertEquals("5", order.first())
+        assertTrue(order.indexOf("3") < order.indexOf("2"))
+    }
+
+    @Test
+    fun aDeletedListKeepsTheSongItsDeleterHadNotSeen() = runTest {
+        val a = device("phone", 1, "U", "V")
+        val b = device("tablet", 2, "U", "V")
+        a.newList("Gym", "U")
+        settle(a, b)
+        b.addTo("Gym", "V")
+        clock.next()
+        a.delete("Gym")
+        settle(a, b)
+        assertEquals(mapOf("Gym" to listOf("V")), a.lists())
+        assertEquals(a.lists(), b.lists())
+        clock.next()
+        a.delete("Gym")
+        settle(a, b)
+        assertEquals(emptyMap(), a.lists())
+        assertEquals(emptyMap(), b.lists())
+    }
+
+    @Test
+    fun twoListsOfOneNameBecomeOneAndKeepBothOrders() = runTest {
+        val a = device("phone", 1, "U", "V", "W", "X", "Y", "Z")
+        val b = device("tablet", 2, "U", "V", "W", "X", "Y", "Z")
+        val own = a.newList("Gym", "U", "V", "W")
+        clock.next()
+        b.newList("Gym", "X", "Y", "Z")
+        // Both write before either has read the other.
+        a.sync.pass()
+        b.sync.pass()
+        carry(a, b)
+        settle(a, b)
+        assertEquals(a.lists(), b.lists())
+        val rows = a.lists().getValue("Gym")
+        assertEquals(1, a.playlists.all().size)
+        assertEquals(1, b.playlists.all().size)
+        assertEquals(setOf(listOf("U", "V", "W"), listOf("X", "Y", "Z")), setOf(rows.take(3), rows.drop(3)))
+        assertEquals(own.id, a.list("Gym").id)
+    }
+
+    @Test
+    fun twoListsOfOneNameOnOneDeviceStayTwo() = runTest {
+        val a = device("phone", 1, "U", "V")
+        val b = device("tablet", 2, "U", "V")
+        a.newList("Gym", "U")
+        clock.next()
+        a.newList("Gym", "V")
+        settle(a, b)
+        assertEquals(2, a.playlists.all().size)
+        assertEquals(2, b.playlists.all().size)
+    }
+
+    @Test
+    fun aDeathBeforeTheStateIsSavedDoesNotTurnOthersDecisionsIntoNewOnes() = runTest {
+        for (write in 0..8) {
+            val a = device("phone", 1, "X", "Y")
+            val b = device("tablet", 2, "X", "Y")
+            settle(a, b)
+            clock.next()
+            b.heart("X")
+            b.newList("Gym", "X", "Y")
+            b.sync.pass()
+            carry(a, b)
+            a.dieAtWrite = write
+            a.sync.pass()
+            a.dieAtWrite = null
+            clock.next()
+            // B changes its mind before A runs again.
+            b.heart("X")
+            b.removeFrom("Gym", "Y")
+            clock.next()
+            a.start()
+            a.sync.noteEdits()
+            settle(a, b)
+            assertEquals(emptyList(), a.hearts(), "died at write $write")
+            assertEquals(mapOf("Gym" to listOf("X")), a.lists(), "died at write $write")
+            assertEquals(a.lists(), b.lists())
+        }
+    }
+
+    @Test
+    fun anEditMadeRightAfterADeathDoesNotRemoveWhatHadNotArrived() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        settle(a, b)
+        b.heart("X")
+        b.sync.pass()
+        carry(a, b)
+        // The state is saved with B's heart in it, the store is not written.
+        a.dieAtWrite = 1
+        a.sync.pass()
+        a.dieAtWrite = null
+        a.start()
+        clock.next()
+        a.heart("Y")
+        settle(a, b)
+        assertEquals(setOf("X", "Y"), a.hearts().toSet())
+        assertEquals(setOf("X", "Y"), b.hearts().toSet())
+    }
+
+    @Test
+    fun aFileDeletedHereTakesNothingFromTheOtherDevice() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.newList("Gym", "X", "Y")
+        settle(a, b)
+        val gone = a.id("X")
+        a.removeFile(gone)
+        a.playlists.removeTrack(a.list("Gym").id, TrackId(gone))
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(listOf("X", "Y"), b.lists()["Gym"])
+        // Back under another id: heart, row and listens are its own again.
+        a.add("X")
+        clock.next()
+        settle(a, b)
+        assertEquals(listOf("X"), a.hearts())
+        assertEquals(listOf("X", "Y"), a.lists()["Gym"])
+    }
+
+    @Test
+    fun aListenOfADeletedFileStillReachesTheOtherDevice() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.sync.pass()
+        a.listen("X", clock.next())
+        a.sync.pass()
+        a.removeFile(a.id("X"))
+        a.folder.files.clear()
+        a.sync.pass()
+        carry(a, b)
+        b.sync.pass()
+        assertEquals(listOf("X"), b.listens().map { it.first })
+    }
+
+    @Test
+    fun aSongThatArrivesLaterGetsItsHeartRowAndListens() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "Y")
+        a.heart("X")
+        a.newList("Gym", "X", "Y")
+        a.listen("X", clock.next())
+        settle(a, b)
+        assertEquals(emptyList(), b.hearts())
+        assertEquals(listOf("Y"), b.lists()["Gym"])
+        assertEquals(1, b.sync.status.value.devices.single().absent)
+        b.add("X")
+        settle(a, b)
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(listOf("X", "Y"), b.lists()["Gym"])
+        assertEquals(1, b.listens().size)
+        assertEquals(listOf("X"), a.hearts())
+    }
+
+    @Test
+    fun theHeartOfASecondCopyIsNotTheOnlyOne() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2)
+        val first = b.add("X", 200_000)
+        val second = b.add("X", 201_000)
+        b.favorites.toggle(TrackId(first))
+        b.favorites.toggle(TrackId(second))
+        settle(a, b)
+        assertEquals(listOf("X"), a.hearts())
+        clock.next()
+        b.favorites.toggle(TrackId(second))
+        b.sync.noteEdits()
+        settle(a, b)
+        assertEquals(listOf("X"), a.hearts())
+        assertEquals(listOf(TrackId(first)), b.favorites.all())
+    }
+
+    @Test
+    fun copiesOfOneLengthGetWhatTheOtherDeviceKnows() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X", "X")
+        a.heart("X")
+        a.listen("X", clock.next())
+        settle(a, b)
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(1, b.listens().size)
+        assertEquals(1, a.listens().size)
+    }
+
+    @Test
+    fun mergedCopiesKeepWhatWasDecidedElsewhere() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "Y")
+        val kept = b.add("X", 200_000)
+        val copy = b.add("X", 201_500)
+        b.playlists.create("Gym", listOf(TrackId(copy), TrackId(b.id("Y"))))
+        b.favorites.toggle(TrackId(copy))
+        settle(a, b)
+        a.removeFrom("Gym", "X")
+        clock.next()
+        b.merge(copy, kept)
+        settle(a, b)
+        assertEquals(listOf("Y"), a.lists()["Gym"])
+        assertEquals(a.lists(), b.lists())
+        assertEquals(listOf("X"), a.hearts())
+        assertEquals(listOf("X"), b.hearts())
+    }
+
+    @Test
+    fun aDamagedOrCutFileChangesNothingAndIsReadWhenItIsWhole() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.newList("Gym", "X", "Y")
+        a.listen("Y", clock.next())
+        a.sync.pass()
+        for ((name, file) in a.folder.files.toMap()) {
+            for (cut in 0 until file.first.size) b.folder.put(name, file.first.take(cut)).also {
+                b.sync.pass()
+                assertEquals(emptyList(), b.hearts())
+                assertEquals(emptyMap(), b.lists())
+            }
+            b.folder.put(name, file.first.dropLast(2) + file.first.last())
+            b.sync.pass()
+            assertEquals(1, b.sync.status.value.unreadable)
+            assertEquals(emptyList(), b.hearts())
+            assertEquals(emptyList(), b.listens())
+            b.folder.files.remove(name)
+        }
+        carry(a, b)
+        b.sync.pass()
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(1, b.listens().size)
+        assertEquals(0, b.sync.status.value.unreadable)
+    }
+
+    @Test
+    fun anOwnFileCutShortIsWrittenAgainUnderTheSameDevice() = runTest {
+        val a = device("phone", 1, "X")
+        a.sync.pass()
+        a.heart("X")
+        a.folder.cutNextWriteAfter = 2
+        a.sync.pass()
+        assertEquals(SyncProblem.FAILED, a.sync.status.value.problem)
+        a.start()
+        a.sync.pass()
+        assertEquals(1, a.folder.files.keys.count { it.endsWith(".ljsync") })
+        val b = device("tablet", 2, "X")
+        carry(a, b)
+        b.sync.pass()
+        assertEquals(listOf("X"), b.hearts())
+    }
+
+    @Test
+    fun aClonedPhoneBecomesADeviceOfItsOwn() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        a.heart("X")
+        a.sync.pass()
+        val clone = device("clone", 4)
+        clone.songs.putAll(a.songs)
+        clone.privateFiles.putAll(a.privateFiles)
+        clone.favorites.toggle(TrackId(a.id("X")))
+        clone.start()
+        a.heart("Y")
+        a.sync.pass()
+        a.folder.files.forEach { (name, file) -> clone.folder.put(name, file.first) }
+        clone.sync.pass()
+        clone.sync.pass()
+        assertEquals(2, clone.folder.files.keys.count { it.endsWith(".ljsync") })
+        assertEquals(setOf("X", "Y"), clone.hearts().toSet())
+    }
+
+    @Test
+    fun aClearedHistoryIsNotFilledAgainAndNewListensAre() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        a.listen("X", clock.next())
+        settle(a, b)
+        clock.next()
+        a.clockOff = 86_400_000L * 365
+        a.sync.clearingHistory { a.history.clear() }
+        a.clockOff = 0
+        settle(a, b)
+        assertEquals(0, a.listens().size)
+        assertEquals(1, b.listens().size)
+        clock.next()
+        b.listen("X", clock.next())
+        settle(a, b)
+        assertEquals(1, a.listens().size)
+    }
+
+    @Test
+    fun withHistoryNotSavedNoneIsWrittenAndNoneTaken() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        b.savesHistory = false
+        a.listen("X", clock.next())
+        b.listen("X", clock.next())
+        settle(a, b)
+        assertEquals(1, a.listens().size)
+        assertEquals(1, b.listens().size)
+        assertTrue(b.folder.files.keys.none { it.endsWith(".ljhist") && "tablet" in b.folder.files.getValue(it).first.first() })
+    }
+
+    @Test
+    fun aListenFromAClockAheadWaitsForItsTime() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        a.listen("X", clock.now + 86_400_000L)
+        settle(a, b)
+        assertEquals(0, b.listens().size)
+        clock.next(2 * 86_400_000L)
+        b.sync.pass()
+        assertEquals(1, b.listens().size)
+    }
+
+    @Test
+    fun anImportedListenIsOneWhateverTheLengthOfTheFile() = runTest {
+        val a = device("phone", 1)
+        val b = device("tablet", 2)
+        a.add("X", 200_000)
+        b.add("X", 201_000)
+        val start = 1_600_000_000_000L
+        for (device in listOf(a, b)) {
+            val song = device.songs.values.single()
+            device.history.record(
+                io.github.nikitasud.latentjam.history.ListenEvent(
+                    song.id, start, song.durationMs!!, song.durationMs, completed = true, skipped = false,
+                ),
+            )
+        }
+        settle(a, b)
+        assertEquals(1, a.listens().size)
+        assertEquals(1, b.listens().size)
+    }
+
+    @Test
+    fun aRestoreThatReplacesEverythingRemovesNothingElsewhere() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.newList("Gym", "X")
+        settle(a, b)
+        a.favorites.replace(listOf(TrackId(a.id("Y"))))
+        a.playlists.replaceAll(emptyList())
+        a.sync.replacedLocked()
+        settle(a, b)
+        assertEquals(setOf("X", "Y"), b.hearts().toSet())
+        assertEquals(listOf("X"), b.lists()["Gym"])
+    }
+
+    @Test
+    fun editsMadeWhileSyncWasOffAreNotNewerThanTheOthers() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        a.heart("X")
+        settle(a, b)
+        a.on = false
+        a.heart("X")
+        clock.next(1_000_000)
+        b.heart("X")
+        clock.next()
+        b.heart("X")
+        clock.next(1_000_000)
+        a.on = true
+        a.sync.started()
+        settle(a, b)
+        assertEquals(listOf("X"), a.hearts())
+        assertEquals(listOf("X"), b.hearts())
+    }
+
+    @Test
+    fun anOldCopyOfAListOnANewDeviceDoesNotBringBackItsRemovedRows() = runTest {
+        val a = device("phone", 1, "U", "V", "W")
+        val b = device("tablet", 2, "U", "V", "W")
+        val old = a.newList("Gym", "U", "V")
+        settle(a, b)
+        a.removeFrom("Gym", "U")
+        settle(a, b)
+        val c = device("new", 3, "U", "V", "W")
+        c.playlists.replaceAll(listOf(old.copy(trackIds = listOf("U", "V", "W").map(c::id), addedTrackIds = listOf("U", "V", "W").map(c::id))))
+        carry(a, b, c)
+        clock.next()
+        settle(a, b, c)
+        assertEquals(listOf("V", "W"), a.lists()["Gym"])
+        assertEquals(a.lists(), c.lists())
+    }
+
+    @Test
+    fun aRenamedListAndItsSmartMarkTravel() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        val list = a.newList("Gym", "X")
+        settle(a, b)
+        a.playlists.rename(list.id, "Sport \t \\ \n day")
+        a.playlists.toggleIncludeInSmart(list.id)
+        a.sync.noteEdits()
+        settle(a, b)
+        val there = b.playlists.all().single()
+        assertEquals(a.playlists.all().single().name, there.name)
+        assertTrue(there.includeInSmart)
+        assertNotEquals("Gym", there.name)
+    }
+
+    @Test
+    fun removingTheOwnFilesLeavesTheOthersAlone() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        a.heart("X")
+        a.listen("X", clock.next())
+        settle(a, b)
+        var forgotten = false
+        assertTrue(a.sync.leave(removeFiles = true) { forgotten = true })
+        assertTrue(forgotten)
+        assertTrue(a.folder.files.values.none { "\tphone\t" in it.first.first() })
+        assertTrue(a.folder.files.isNotEmpty())
+        assertEquals(listOf("X"), a.hearts())
+        // The carrier brings one back: it is not taken for a cloned phone's.
+        carry(b, a)
+        val old = b.folder.files.entries.first { "\tphone\t" in it.value.first.first() && it.key.endsWith(".ljsync") }
+        a.folder.put(old.key, old.value.first)
+        a.sync.pass()
+        assertEquals(1, a.folder.files.values.count { "\tphone\t" in it.first.first() && "\tstate\t" in it.first.first() })
+    }
+
+    @Test
+    fun whatIsNewIsInTheFileWrittenOnLeavingTheApp() = runTest {
+        val a = device("phone", 1, "X", "Y", "Z")
+        val b = device("tablet", 2, "X", "Y", "Z")
+        settle(a, b)
+        a.heart("X")
+        a.newList("Gym", "Y")
+        a.listen("Z", clock.next())
+        a.sync.publish(withHistory = true)
+        carry(a, b)
+        b.sync.pass()
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(mapOf("Gym" to listOf("Y")), b.lists())
+        assertEquals(1, b.listens().size)
+    }
+
+    @Test
+    fun aDeviceThatJoinsBeforeTheOthersFilesCameBringsNothingBack() = runTest {
+        val a = device("phone", 1, "U", "V")
+        val old = a.newList("Old", "V")
+        val gym = a.newList("Gym", "U", "V")
+        a.sync.pass()
+        a.removeFrom("Gym", "U")
+        a.delete("Old")
+        val c = device("new", 3, "U", "V")
+        fun there(list: io.github.nikitasud.latentjam.library.Playlist): io.github.nikitasud.latentjam.library.Playlist {
+            val ids = list.trackIds.map { c.id(a.titleOf(it)) }
+            return list.copy(trackIds = ids, addedTrackIds = ids)
+        }
+        c.playlists.replaceAll(listOf(there(old), there(gym)))
+        clock.next(1_000_000)
+        c.sync.pass()
+        settle(a, c)
+        assertEquals(mapOf("Gym" to listOf("V")), a.lists())
+        assertEquals(a.lists(), c.lists())
+    }
+
+    @Test
+    fun aSongTakenOutOfOneOfTwoListsOfANameStaysInTheOther() = runTest {
+        val a = device("phone", 1, "U", "V")
+        val b = device("tablet", 2, "U", "V")
+        b.newList("Gym", "U", "V")
+        b.sync.pass()
+        clock.next()
+        a.newList("Gym", "U", "V")
+        a.sync.pass()
+        a.removeFrom("Gym", "U")
+        settle(a, b)
+        assertEquals(setOf("U", "V"), a.lists().getValue("Gym").toSet())
+        assertEquals(a.lists(), b.lists())
+    }
+
+    @Test
+    fun aListDeletedWhereSomeOfItsSongsAreMissingIsDeletedEverywhere() = runTest {
+        val a = device("phone", 1, "U", "V")
+        val b = device("tablet", 2, "U", "V", "W")
+        b.newList("Gym", "U", "V", "W")
+        settle(a, b)
+        assertEquals(listOf("U", "V"), a.lists()["Gym"])
+        clock.next()
+        a.delete("Gym")
+        settle(a, b)
+        assertEquals(emptyMap(), b.lists())
+        assertEquals(emptyMap(), a.lists())
+    }
+
+    @Test
+    fun aRemovalOfASongThatIsNotHereYetIsRemembered() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2)
+        val c = device("old", 3, "X")
+        b.add("Y")
+        a.heart("X")
+        settle(a, b, c)
+        clock.next()
+        a.heart("X")
+        settle(a, b)
+        // The old device's file still says that it is a favourite.
+        b.add("X")
+        b.sync.pass()
+        assertEquals(emptyList(), b.hearts())
+    }
+
+    @Test
+    fun undoOfADeletionBringsBackTheSongsThatAreNotHereToo() = runTest {
+        val a = device("phone", 1, "U", "V")
+        val b = device("tablet", 2, "U", "V", "W")
+        b.newList("Gym", "U", "W", "V")
+        settle(a, b)
+        clock.next()
+        val stored = a.list("Gym")
+        a.delete("Gym")
+        clock.next()
+        assertTrue(a.playlists.restore(stored, 0))
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(listOf("U", "W", "V"), b.lists()["Gym"])
+        assertEquals(listOf("U", "V"), a.lists()["Gym"])
+    }
+
+    @Test
+    fun aHeartTakenAwayFromTheShownCopyLeavesTheHiddenOneToo() = runTest {
+        val a = device("phone", 1, "X", "X")
+        val b = device("tablet", 2, "X")
+        val (hidden, shown) = a.songs.keys.toList()
+        a.favorites.toggle(TrackId(hidden))
+        a.sync.pass()
+        a.aside += hidden
+        settle(a, b)
+        assertEquals(listOf("X"), b.hearts())
+        assertTrue(shown in a.favorites.all().map { it.value })
+        clock.next()
+        a.favorites.toggle(TrackId(shown))
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(emptyList(), a.favorites.all())
+        assertEquals(emptyList(), b.hearts())
+    }
+
+    @Test
+    fun aCopyPutOutOfSightAfterTheOtherWasRemovedKeepsItsOwn() = runTest {
+        val a = device("phone", 1, "X", "X")
+        val b = device("tablet", 2, "X")
+        val (first, second) = a.songs.keys.toList()
+        a.favorites.replace(listOf(TrackId(first), TrackId(second)))
+        a.playlists.replaceAll(listOf(io.github.nikitasud.latentjam.library.Playlist("g", "Gym", listOf(first, second))))
+        settle(a, b)
+        clock.next()
+        a.favorites.toggle(TrackId(second))
+        a.playlists.removeTrack("g", TrackId(second))
+        a.sync.noteEdits()
+        settle(a, b)
+        clock.next()
+        a.aside += first
+        settle(a, b)
+        a.aside.clear()
+        settle(a, b)
+        assertEquals(listOf(first), a.favorites.all().map { it.value })
+        assertEquals(listOf(first), a.playlists.all().single().trackIds)
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(listOf("X"), b.lists()["Gym"])
+    }
+
+    @Test
+    fun undoOfADeletionKeepsTheOrderOfAddition() = runTest {
+        val a = device("phone", 1, "U", "V", "W")
+        val b = device("tablet", 2, "U", "V", "W")
+        a.newList("Gym", "U", "V", "W")
+        settle(a, b)
+        clock.next()
+        a.reorder("Gym", "W", "U", "V")
+        settle(a, b)
+        val stored = a.list("Gym")
+        a.delete("Gym")
+        assertTrue(a.playlists.restore(stored, 0))
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(stored.addedTrackIds, a.list("Gym").addedTrackIds)
+        assertEquals(listOf("W", "U", "V"), b.lists()["Gym"])
+        assertEquals(listOf("U", "V", "W"), b.list("Gym").addedTrackIds.map(b::titleOf))
+    }
+
+    @Test
+    fun undoKeepsTheOrderOfAdditionWhileARemovalWaitsToBeWritten() = runTest {
+        val a = device("phone", 1, "U", "V", "W", "X", "X")
+        val b = device("tablet", 2, "U", "V", "W", "X")
+        val (hidden, shown) = a.songs.values.filter { it.title == "X" }.map { it.id.value }
+        a.newList("Gym", "U", "V", "W")
+        a.favorites.replace(listOf(TrackId(hidden), TrackId(shown)))
+        settle(a, b)
+        a.aside += hidden
+        settle(a, b)
+        clock.next()
+        a.reorder("Gym", "W", "U", "V")
+        settle(a, b)
+        clock.next()
+        a.favorites.toggle(TrackId(shown))
+        a.sync.noteEdits()
+        val stored = a.list("Gym")
+        clock.next()
+        a.delete("Gym")
+        a.sync.noteEdits()
+        clock.next()
+        assertTrue(a.playlists.restore(stored, 0))
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(stored.addedTrackIds, a.list("Gym").addedTrackIds)
+        assertEquals(listOf("W", "U", "V"), b.lists()["Gym"])
+        assertEquals(listOf("U", "V", "W"), b.list("Gym").addedTrackIds.map(b::titleOf))
+        assertEquals(emptyList(), b.hearts())
+    }
+
+    @Test
+    fun aCopyPutOutOfSightWhileSyncWasOffKeepsItsOwn() = runTest {
+        val a = device("phone", 1, "X", "X")
+        val b = device("tablet", 2, "X")
+        val (first, second) = a.songs.keys.toList()
+        a.favorites.replace(listOf(TrackId(first), TrackId(second)))
+        settle(a, b)
+        clock.next()
+        a.favorites.toggle(TrackId(second))
+        clock.next()
+        a.aside += first
+        a.sync.started()
+        settle(a, b)
+        a.aside.clear()
+        settle(a, b)
+        assertEquals(listOf(first), a.favorites.all().map { it.value })
+        assertEquals(listOf("X"), b.hearts())
+    }
+
+    @Test
+    fun aSecondCopyThatAListNamesIsNotJoinedByTheFirst() = runTest {
+        val a = device("iphone", 1, "X", "X")
+        val b = device("tablet", 2, "X")
+        val (second, first) = a.songs.keys.toList()
+        a.seconds += second
+        a.favorites.toggle(TrackId(second))
+        a.playlists.replaceAll(listOf(io.github.nikitasud.latentjam.library.Playlist("g", "Gym", listOf(second))))
+        settle(a, b)
+        assertEquals(listOf(second), a.favorites.all().map { it.value })
+        assertEquals(listOf(second), a.playlists.all().single().trackIds)
+        assertEquals(listOf("X"), b.hearts())
+        a.favorites.replace(emptyList())
+        a.sync.noteEdits()
+        settle(a, b)
+        clock.next()
+        b.heart("X")
+        settle(a, b)
+        assertEquals(listOf(first), a.favorites.all().map { it.value })
+    }
+
+    @Test
+    fun aHiddenCopyIsNotTheOneThatIsMeant() = runTest {
+        val a = device("phone", 1, "X", "X")
+        val b = device("tablet", 2, "X")
+        val (hidden, shown) = a.songs.keys.toList()
+        a.aside += hidden
+        b.heart("X")
+        b.newList("Gym", "X")
+        b.listen("X", clock.next())
+        settle(a, b)
+        assertEquals(listOf(shown), a.favorites.all().map { it.value })
+        assertEquals(listOf(shown), a.playlists.all().single().trackIds)
+        assertEquals(shown, a.history.allEvents().single().trackId.value)
+        clock.next()
+        a.favorites.replace(emptyList())
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(emptyList(), b.hearts())
+    }
+
+    @Test
+    fun aReplacingRestoreIsFollowedByTheOtherDevicesListens() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        b.listen("X", clock.next())
+        settle(a, b)
+        a.history.replace(emptyList())
+        a.lock.withLock { a.sync.replacedLocked() }
+        settle(a, b)
+        assertEquals(1, a.listens().size)
+        assertEquals(1, b.listens().size)
+    }
+
+    @Test
+    fun anEarlierFolderGetsWhatWasHeardMeanwhile() = runTest {
+        val a = device("phone", 1, "X")
+        a.listen("X", clock.next())
+        a.sync.pass()
+        val old = a.folder.files.toMap()
+        a.folder.files.clear()
+        a.listen("X", clock.next())
+        a.sync.started()
+        a.sync.pass()
+        a.folder.files.clear()
+        old.forEach { (name, file) -> a.folder.put(name, file.first) }
+        a.sync.started()
+        a.sync.pass()
+        val b = device("tablet", 2, "X")
+        settle(a, b)
+        assertEquals(2, b.listens().size)
+    }
+
+    @Test
+    fun heartTimesFromBeforeAreNotWrittenWhileHistoryIsNotSaved() = runTest {
+        val a = device("phone", 1, "X")
+        a.favorites.toggle(TrackId(a.id("X")))
+        a.times.put(mapOf(TrackId(a.id("X")) to clock.now))
+        a.savesHistory = false
+        a.sync.pass()
+        val heart = a.folder.files.values.single().first.single { it.startsWith("H") }
+        assertTrue(heart.split('\t').last().toLong() < 1_000)
+    }
+
+    @Test
+    fun aRemovalClearsBothCopies() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X", "X")
+        b.playlists.replaceAll(listOf(io.github.nikitasud.latentjam.library.Playlist("g", "Gym", b.songs.keys.toList())))
+        b.favorites.replace(b.songs.keys.map(::TrackId))
+        settle(a, b)
+        clock.next()
+        a.heart("X")
+        a.removeFrom("Gym", "X")
+        settle(a, b)
+        assertEquals(emptyList(), a.hearts())
+        assertEquals(emptyList(), b.hearts())
+        assertEquals(emptyList(), b.lists()["Gym"])
+    }
+
+    @Test
+    fun allHeartsTakenAwayAtOnceStayAway() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.heart("Y")
+        settle(a, b)
+        clock.next()
+        a.favorites.replace(emptyList())
+        a.sync.noteEdits()
+        settle(a, b)
+        assertEquals(emptyList(), a.hearts())
+        assertEquals(emptyList(), b.hearts())
+    }
+
+    @Test
+    fun aHeartGivenRightAfterADeathIsTheNewestWordAboutTheSong() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        settle(a, b)
+        clock.next()
+        b.heart("X")
+        settle(b)
+        carry(b, a)
+        // The phone ends after noting what the tablet said and before writing it into its own favourites.
+        a.dieAtWrite = 1
+        a.sync.pass()
+        a.dieAtWrite = null
+        a.start()
+        a.sync.noteEdits()
+        assertEquals(emptyList(), a.hearts())
+        clock.next()
+        b.heart("X")
+        clock.next()
+        a.heart("X")
+        settle(a, b)
+        assertEquals(listOf("X"), a.hearts())
+        assertEquals(listOf("X"), b.hearts())
+    }
+
+    @Test
+    fun storesLostBetweenTwoStartsAreFilledAgain() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.newList("Gym", "Y")
+        settle(a, b)
+        a.favorites.replace(emptyList())
+        a.playlists.replaceAll(emptyList())
+        a.start()
+        settle(a, b)
+        assertEquals(listOf("X"), a.hearts())
+        assertEquals(mapOf("Gym" to listOf("Y")), a.lists())
+        assertEquals(listOf("X"), b.hearts())
+    }
+
+    @Test
+    fun aClockInThePastDoesNotBringAClearedHistoryBack() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        a.listen("X", clock.next())
+        settle(a, b)
+        clock.next()
+        a.sync.clearingHistory { a.history.clear() }
+        a.clockOff = -86_400_000L * 365
+        a.sync.pass()
+        a.clockOff = 0
+        b.listen("X", clock.next())
+        settle(a, b)
+        assertEquals(1, a.listens().size)
+    }
+
+    @Test
+    fun oneFileThatCannotBeOpenedDoesNotStopTheOthers() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        val c = device("third", 3, "X", "Y")
+        a.sync.pass()
+        a.heart("X")
+        b.heart("Y")
+        b.listen("Y", clock.next())
+        settle(b)
+        settle(c)
+        carry(b, a)
+        carry(c, a)
+        a.folder.closed += c.folder.files.keys.filter { "\tthird\t" in c.folder.files.getValue(it).first.first() }
+        a.sync.pass()
+        assertEquals(setOf("X", "Y"), a.hearts().toSet())
+        assertEquals(1, a.listens().size)
+        assertEquals(1, a.sync.status.value.unreadable)
+        assertEquals(null, a.sync.status.value.problem)
+    }
+
+    @Test
+    fun withHistoryNotSavedNoTimesAreWritten() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.savesHistory = false
+        a.heart("X")
+        a.newList("Gym", "X")
+        a.sync.pass()
+        clock.next()
+        a.heart("Y")
+        a.sync.pass()
+        val own = a.folder.files.values.single().first
+        assertTrue(own.filter { it.startsWith("H") || it.startsWith("E") }.all { line -> line.split('\t').none { (it.toLongOrNull() ?: 0) > 1_000 } })
+        carry(a, b)
+        b.sync.pass()
+        assertEquals(setOf("X", "Y"), b.hearts().toSet())
+        assertTrue(b.times.all().isEmpty())
+    }
+}

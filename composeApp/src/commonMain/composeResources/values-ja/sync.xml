@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">フォルダを使って同期</string>
+    <string name="sync_body">プレイリスト、お気に入り、再生履歴を、お使いの各デバイスで同じ状態に保ちます。LatentJam はインターネットにアクセスしません。選んだフォルダを読み書きするだけです。そのフォルダをデバイス間で双方向にやり取りするには、Syncthing などの別のアプリが必要です。音楽ファイルはコピーされません。</string>
+    <string name="sync_warning">プレイリストと曲の名前、いつ何を再生したかが、暗号化されていないファイルとしてこのフォルダに書き込まれます。このフォルダを開けるアプリ、人、デバイスは、どれもその内容を読めます。ほかのデバイスで再生した曲も、統計と SMART に反映されます。</string>
+    <string name="sync_choose">フォルダを選択</string>
+    <string name="sync_change">フォルダを変更</string>
+    <string name="sync_folder">フォルダ: %1$s</string>
+    <string name="sync_now">今すぐ同期</string>
+    <string name="sync_running">同期中…</string>
+    <string name="sync_done">このデバイスとフォルダの内容は一致しています。</string>
+    <string name="sync_no_devices">ほかのデバイスはまだこのフォルダに書き込んでいません。</string>
+    <string name="sync_no_access">LatentJam はこのフォルダを開けなくなりました。もう一度選んでください。</string>
+    <string name="sync_folder_missing">このフォルダは現在見つかりません。メモリーカードを戻すか、別のフォルダを選んでください。</string>
+    <string name="sync_failed">フォルダの読み取りまたは書き込みができませんでした。LatentJam が後でもう一度試します。</string>
+    <string name="sync_no_library">このデバイスではまだ曲が見つかっていないため、ほかのデバイスからは何も取り込まれていません。</string>
+    <string name="sync_later_version">別のデバイスの LatentJam のほうが新しいバージョンです。このデバイスのアプリを更新してください。</string>
+    <string name="sync_unreadable">一部のファイルが壊れているか、完全に届いていません。LatentJam がもう一度読み込みを試します。</string>
+    <string name="sync_listens_waiting">ほかのデバイスの再生履歴は、このデバイスにすべては収まりません。</string>
+    <string name="sync_turn_off">同期をオフにする</string>
+    <string name="sync_turn_off_body">すでに届いたデータはこのデバイスに残ります。このデバイスのファイルを削除しても、ほかのデバイスにコピーが残ることがあります。</string>
+    <string name="sync_keep_files">ファイルを残す</string>
+    <string name="sync_delete_files">このデバイスのファイルを削除</string>
+    <string name="sync_privacy_note">同期はオンです。プレイリスト、お気に入り、再生履歴は、選んだフォルダにも書き込まれます。</string>
+    <string name="sync_clear_note">同期しているほかのデバイスの履歴は残ります。</string>
+    <string name="sync_history_off">このデバイスでは再生履歴を保存していないため、再生履歴は同期されません。</string>
+    <string name="sync_turn_off_others">このフォルダにあるほかのデバイスのファイルには、このデバイスから受け取った内容も含まれています。</string>
+    <string name="sync_delete_failed">ファイルを削除できなかったため、同期はまだオンです。</string>
+    <plurals name="sync_device_absent">
+        <item quantity="other">%1$s: リストの %2$d 曲がこのデバイスにありません</item>
+    </plurals>
+</resources>

@@ -13,7 +13,15 @@ import io.github.nikitasud.latentjam.history.ForYouImpressions
 import io.github.nikitasud.latentjam.history.SmartExclusions
 import io.github.nikitasud.latentjam.history.SmartImpressionLog
 import io.github.nikitasud.latentjam.history.SmartPresses
+import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.history.listeningHistoryModule
+import io.github.nikitasud.latentjam.app.sync.FolderSync
+import io.github.nikitasud.latentjam.app.sync.FolderSyncHost
+import io.github.nikitasud.latentjam.app.sync.OutOfSight
+import io.github.nikitasud.latentjam.app.sync.SyncLibrary
+import io.github.nikitasud.latentjam.app.sync.SyncPlace
+import io.github.nikitasud.latentjam.app.sync.SyncedHearts
+import io.github.nikitasud.latentjam.app.sync.syncPlaceModule
 import io.github.nikitasud.latentjam.history.recentListens
 import io.github.nikitasud.latentjam.library.MusicLibrary
 import io.github.nikitasud.latentjam.library.Playlists
@@ -70,6 +78,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.koin.core.Koin
 import org.koin.core.KoinApplication
@@ -138,6 +147,10 @@ object AppGraph {
 
     /** Free heap a resume with no screen open needs before it loads SMART's library and index; see its use. */
     private const val HEADLESS_SMART_HEADROOM_BYTES = 64L * 1024 * 1024
+
+    /** What must stay free on the heap while other devices' listens are put into the log, and what each listen of it takes meanwhile. */
+    private const val SYNC_HEADROOM_BYTES = 32L * 1024 * 1024
+    private const val SYNC_BYTES_PER_LISTEN = 400L
 
     /** Orders the two ways SMART gets its library, so the screens' list is never replaced by an older one. */
     private val smartLibraryLock = kotlinx.coroutines.sync.Mutex()
@@ -235,6 +248,7 @@ object AppGraph {
                     indexingNotifierModule(),
                     loudnessMeterModule(),
                     listeningHistoryModule(),
+                    syncPlaceModule(),
                     module {
                         // Local S384-C audio (QAT, Q4 projections in blocks of 32) and optional text.
                         single {
@@ -357,7 +371,10 @@ object AppGraph {
                 flushRequests = historyFlushRequests,
                 forgetRequests = historyForgetRequests,
                 parentId = { queueSource.value?.parentCollectionId() },
-                onRecorded = { mutableHistoryRevision.value += 1L },
+                onRecorded = {
+                    mutableHistoryRevision.value += 1L
+                    folderSync.listened()
+                },
                 onSnapshot = { now -> smartLog?.onNowPlaying(now) },
                 onListen = { event, endedByPause -> smartLog?.onListen(event, endedByPause) },
                 sittingEndsAtPause = { !appInForeground },
@@ -377,8 +394,10 @@ object AppGraph {
                         smartLibraryTracks.value.filter { it.id in wanted }
                             .associate { it.id to SaltedKey.contentHash(SaltedKey.contentKey(it)) }
                     },
+                    bySync = { changed -> syncedHearts.takeFrom(changed) },
                 )
             }
+            folderSync.start()
             // Cover images no playlist names any more (a delete whose Undo the process did not outlive, a restore).
             appScope.launchPlaylistCoverSweep({ playlists }, ::nowMillis)
             // The master SMART switch: the play modes know before a saved session is restored, so a session saved in
@@ -464,6 +483,66 @@ object AppGraph {
     /** CC0 aliases and artist/group relationships, loaded in the background and queried locally. */
     val musicEntities: MusicEntityResolver
         get() = koin.get()
+
+    /**
+     * Held while hearts, playlist rows and listens move from one song to another, or are restored or taken over from
+     * other devices: each of these reads and rewrites several stores, and half of one read by another is taken for the
+     * listener's own edit.
+     */
+    val libraryEdits: Mutex = Mutex()
+
+    private val syncedHearts = SyncedHearts()
+
+    /** Sync with the listener's other devices through a folder; off until one is chosen. */
+    internal val folderSync: FolderSyncHost by lazy {
+        val place = koin.get<SyncPlace>()
+        FolderSyncHost(
+            scope = appScope,
+            place = place,
+            sync = FolderSync(
+                files = koin.get(),
+                folder = place::folder,
+                playlists = playlists,
+                favorites = favorites,
+                history = history,
+                library = object : SyncLibrary {
+                    // The shadowed ones too: favourites and playlists may name them.
+                    override suspend fun songs() = (library.allKnownTracks() + library.shadowedTracks()).distinctBy { it.id }
+
+                    override suspend fun outOfSight(): OutOfSight = library.scan().let { scan ->
+                        val seconds = scan.shadowed.mapTo(HashSet()) { it.id.value }
+                        OutOfSight(aside = scan.notShown.mapTo(HashSet()) { it.value } - seconds, seconds = seconds)
+                    }
+
+                    override suspend fun missing(ids: Set<String>) =
+                        library.missingTrackIds(ids.map(::TrackId)).mapTo(HashSet()) { it.value }
+                },
+                deviceName = place.deviceName,
+                lock = libraryEdits,
+                favoriteTimes = favoriteTimes,
+                savesHistory = { settings.saveListeningHistory.value },
+                hasRoomForHistory = { listens -> heapHeadroomBytes() > SYNC_HEADROOM_BYTES + listens * SYNC_BYTES_PER_LISTEN },
+                now = ::epochMillis,
+                onHearts = syncedHearts::add,
+                onListens = { noteHistoryImported() },
+            ),
+            favorites = favorites,
+            playlists = playlists,
+            now = ::epochMillis,
+        )
+    }
+
+    /** Runs a restore apart from sync, which is told that what a replacing one left out was not taken out by the listener. */
+    internal suspend fun <T> restoring(mode: LocalBackupRestoreMode, restore: suspend () -> T): T {
+        folderSync.sync.noteEdits()
+        return libraryEdits.withLock {
+            try {
+                restore()
+            } finally {
+                if (mode == LocalBackupRestoreMode.REPLACE) withContext(NonCancellable) { folderSync.sync.replacedLocked() }
+            }
+        }
+    }
 
     /** The user's playlists. */
     val playlists: Playlists

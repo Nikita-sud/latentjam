@@ -125,6 +125,7 @@ internal fun ListenBrainzImportSection(
                             val importer = ListenBrainzImporter(
                                 history = AppGraph.history, library = library,
                                 mergedInto = { copy, shown -> merges.survivorOf(copy, shown) },
+                                edits = AppGraph.libraryEdits,
                             )
                             val outcome = importer.import(
                                 source = result.value::open,

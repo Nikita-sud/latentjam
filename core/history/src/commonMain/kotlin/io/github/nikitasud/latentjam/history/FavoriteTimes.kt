@@ -50,6 +50,18 @@ public class FavoriteTimes(private val store: FavoriteTimeStore) {
     }
 
     /**
+     * The hearts [given] were given at these moments, elsewhere or earlier. For before they are put into [Favorites]:
+     * [update] leaves a heart that has a time as it is.
+     */
+    public suspend fun put(given: Map<TrackId, Long>): Unit = mutex.withLock {
+        if (given.isEmpty()) return
+        val map = loaded() ?: return@withLock
+        movedTimeless -= given.keys
+        map += given
+        writeBestEffort(map)
+    }
+
+    /**
      * Transfers the heart time(s) of [heartedSources] to [survivor] before a file move or duplicate merge rewrites
      * [Favorites]: [survivor] keeps the earliest recorded timestamp instead of being stamped as newly hearted when
      * the favourites observer sees the id replacement, and a legacy favourite that had no timestamp stays timeless.

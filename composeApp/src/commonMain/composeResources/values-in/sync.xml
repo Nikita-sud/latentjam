@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Sinkronkan lewat folder</string>
+    <string name="sync_body">Menjaga playlist, favorit, dan riwayat dengar tetap sama di semua perangkat Anda. LatentJam tidak memiliki akses internet: aplikasi ini hanya membaca dan menulis di folder yang Anda pilih. Aplikasi lain, seperti Syncthing, harus memindahkan isi folder itu antarperangkat, ke dua arah. File musik tidak disalin.</string>
+    <string name="sync_warning">Nama playlist dan lagu, serta apa yang Anda putar dan kapan, ditulis ke folder ini sebagai file yang tidak dienkripsi. Setiap aplikasi, orang, dan perangkat yang dapat membuka folder ini dapat membacanya. Yang Anda putar di perangkat lain juga dihitung dalam statistik dan SMART.</string>
+    <string name="sync_choose">Pilih folder</string>
+    <string name="sync_change">Ganti folder</string>
+    <string name="sync_folder">Folder yang dipilih: %1$s</string>
+    <string name="sync_now">Sinkronkan sekarang</string>
+    <string name="sync_running">Menyinkronkan…</string>
+    <string name="sync_done">Perangkat ini dan folder sudah sama.</string>
+    <string name="sync_no_devices">Belum ada perangkat lain yang menulis ke folder ini.</string>
+    <string name="sync_no_access">LatentJam tidak dapat lagi membuka folder ini. Pilih lagi folder ini.</string>
+    <string name="sync_folder_missing">Folder ini sedang tidak ada. Pasang kembali kartu memori atau pilih folder lain.</string>
+    <string name="sync_failed">Folder tidak dapat dibaca atau ditulisi. LatentJam akan mencoba lagi.</string>
+    <string name="sync_no_library">Belum ada lagu yang ditemukan di perangkat ini, jadi tidak ada yang diambil dari perangkat lain.</string>
+    <string name="sync_later_version">Perangkat lain memakai versi LatentJam yang lebih baru. Perbarui aplikasi di perangkat ini.</string>
+    <string name="sync_unreadable">Beberapa file rusak atau belum tiba seutuhnya. LatentJam akan mencoba membacanya lagi.</string>
+    <string name="sync_listens_waiting">Riwayat dengar dari perangkat lain tidak semuanya muat di perangkat ini.</string>
+    <string name="sync_turn_off">Matikan sinkronisasi</string>
+    <string name="sync_turn_off_body">Yang sudah tiba tetap ada di perangkat ini. Jika Anda menghapus file milik perangkat ini, salinannya mungkin masih ada di perangkat lain.</string>
+    <string name="sync_keep_files">Simpan file</string>
+    <string name="sync_delete_files">Hapus file milik perangkat ini</string>
+    <string name="sync_privacy_note">Sinkronisasi aktif: playlist, favorit, dan riwayat dengar juga ditulis ke folder yang Anda pilih.</string>
+    <string name="sync_clear_note">Perangkat lain yang disinkronkan tetap menyimpan riwayatnya.</string>
+    <string name="sync_history_off">Riwayat dengar tidak disimpan di perangkat ini, jadi tidak disinkronkan.</string>
+    <string name="sync_turn_off_others">File milik perangkat lain di folder ini juga memuat apa yang diterimanya dari perangkat ini.</string>
+    <string name="sync_delete_failed">File tidak dapat dihapus, jadi sinkronisasi masih aktif.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="other">%1$s: %2$d lagu dari daftarnya tidak ada di perangkat ini</item>
+    </plurals>
+</resources>

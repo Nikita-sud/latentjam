@@ -15,6 +15,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -192,19 +193,23 @@ internal suspend fun mergeDuplicatesToTheEnd(
     favoriteTimes: io.github.nikitasud.latentjam.history.FavoriteTimes? = null,
     mayKeepOnly: suspend (kept: TrackDescriptor, going: List<TrackDescriptor>) -> Boolean = ::keptCopyIsSafe,
     onCopiesStay: suspend (Set<TrackId>) -> Unit = {},
+    /** Held while the references move, not while the system asks about the files; see AppGraph.libraryEdits. */
+    edits: Mutex = Mutex(),
 ): List<DuplicateGroup> {
     val page = currentCoroutineContext()
     var leftAlone = emptyList<DuplicateGroup>()
     var toDelete: List<TrackDescriptor>? = null
     runToTheEnd {
-        ListenMoves.gate.withLock {
-            leftAlone = performDuplicateMerge(
-                merges, deleteFiles, playlists, favorites, history, onHideTracks,
-                onDeleteTracks = { toDelete = it },
-                onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly, onCopiesStay,
-            )
+        edits.withLock {
+            ListenMoves.gate.withLock {
+                leftAlone = performDuplicateMerge(
+                    merges, deleteFiles, playlists, favorites, history, onHideTracks,
+                    onDeleteTracks = { toDelete = it },
+                    onDataChanged, onListensMoved, onCopiesMerged, favoriteTimes, mayKeepOnly, onCopiesStay,
+                )
+            }
+            if (!page.isActive) toDelete?.let { copies -> runCatching { onCopiesStay(copies.mapTo(HashSet()) { it.id }) } }
         }
-        if (!page.isActive) toDelete?.let { copies -> runCatching { onCopiesStay(copies.mapTo(HashSet()) { it.id }) } }
     }
     currentCoroutineContext().ensureActive()
     toDelete?.let(onDeleteTracks)

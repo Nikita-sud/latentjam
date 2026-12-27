@@ -862,6 +862,7 @@ private fun AppShell(
                     playlistsState.launchReadFailed()
                 }
             }
+            AppGraph.folderSync.pass()
         }
         // A track downloaded while the app sat in the background shows up on return instead of
         // on the next cold start. An unchanged library re-queries into an equal list, which the
@@ -873,6 +874,7 @@ private fun AppShell(
             onLeave = {
                 AppGraph.onAppLeftForeground()
                 AppGraph.flushListeningSession()
+                AppGraph.folderSync.left()
             },
         ) {
             // Restarts a pass that the 6 h cap, a refused start or a failure stopped.
@@ -893,6 +895,7 @@ private fun AppShell(
                 } catch (failure: Throwable) {
                     println("Library: could not rescan on return: $failure")
                 }
+                AppGraph.folderSync.pass()
             }
         }
         // Whenever the library changes, drop queue entries for tracks that no longer EXIST.
@@ -1501,6 +1504,16 @@ private fun AppShell(
         LaunchedEffect(Unit) { refreshPlaylistsWithFeedback() }
         // Another window of the app may have changed them meanwhile: a playlist opened from a file manager is imported in one.
         PlatformForegroundEffect { scope.launch { refreshPlaylistMembershipsBestEffort() } }
+        LaunchedEffect(Unit) {
+            // And the listener's other devices, through the sync folder. Not before the launch read has shown them.
+            AppGraph.playlists.revision.collect {
+                if (!playlistsState.playlistsLoaded) return@collect
+                refreshPlaylistMembershipsBestEffort()
+                if (selectedCollection?.playlistId?.let { open -> playlistsState.playlists.none { it.id == open } } == true) {
+                    updateSelectedCollection(null)
+                }
+            }
+        }
         // Auto playlists are derived from listening, so refresh them whenever
         // the user comes back to the tab rather than only at startup.
         LaunchedEffect(selectedTab) {
@@ -4864,7 +4877,7 @@ private fun AppShell(
                     // Every store is emptied whatever became of the one before it, and the screens are told
                     // below either way: only then is the first failure the answer.
                     val failure = firstFailureOf(
-                        { AppGraph.history.clear() },
+                        { AppGraph.folderSync.sync.clearingHistory { AppGraph.history.clear() } },
                         { AppGraph.smartImpressionLog?.clear() },
                         { AppGraph.forgetSmartPresses() },
                         { AppGraph.forgetFavoriteTimes() },

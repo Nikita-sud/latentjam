@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">Synchronizacja przez folder</string>
+    <string name="sync_body">Dzięki niej playlisty, ulubione i historia słuchania są takie same na Twoich urządzeniach. LatentJam nie ma dostępu do internetu: tylko odczytuje i zapisuje wybrany przez Ciebie folder. Inna aplikacja, na przykład Syncthing, musi przenosić ten folder między urządzeniami, w obie strony. Pliki muzyczne nie są kopiowane.</string>
+    <string name="sync_warning">Nazwy playlist i utworów oraz to, co i kiedy było odtwarzane, są zapisywane w tym folderze jako niezaszyfrowane pliki. Może je odczytać każda aplikacja, osoba i urządzenie z dostępem do folderu. To, co było odtwarzane na innych urządzeniach, też liczy się w statystykach i w SMART.</string>
+    <string name="sync_choose">Wybierz folder</string>
+    <string name="sync_change">Zmień folder</string>
+    <string name="sync_folder">Wybrany folder: %1$s</string>
+    <string name="sync_now">Synchronizuj teraz</string>
+    <string name="sync_running">Synchronizowanie…</string>
+    <string name="sync_done">To urządzenie i folder są zgodne.</string>
+    <string name="sync_no_devices">Żadne inne urządzenie nie zapisało jeszcze niczego w tym folderze.</string>
+    <string name="sync_no_access">LatentJam nie może już otworzyć tego folderu. Wybierz go ponownie.</string>
+    <string name="sync_folder_missing">Tego folderu teraz nie ma. Włóż z powrotem kartę pamięci lub wybierz inny folder.</string>
+    <string name="sync_failed">Nie udało się odczytać folderu lub w nim zapisać. LatentJam spróbuje ponownie.</string>
+    <string name="sync_no_library">Na tym urządzeniu nie znaleziono jeszcze utworów, więc nic nie zostało przeniesione z innych urządzeń.</string>
+    <string name="sync_later_version">Inne urządzenie ma nowszą wersję LatentJam. Zaktualizuj aplikację na tym urządzeniu.</string>
+    <string name="sync_unreadable">Niektóre pliki są uszkodzone lub nie dotarły w całości. LatentJam spróbuje odczytać je ponownie.</string>
+    <string name="sync_listens_waiting">Historia słuchania z innych urządzeń nie mieści się w całości na tym urządzeniu.</string>
+    <string name="sync_turn_off">Wyłącz synchronizację</string>
+    <string name="sync_turn_off_body">To, co już dotarło, pozostanie na tym urządzeniu. Jeśli usuniesz pliki tego urządzenia, ich kopie mogą pozostać na innych urządzeniach.</string>
+    <string name="sync_keep_files">Zachowaj pliki</string>
+    <string name="sync_delete_files">Usuń pliki tego urządzenia</string>
+    <string name="sync_privacy_note">Synchronizacja jest włączona: playlisty, ulubione i historia słuchania są zapisywane także w wybranym przez Ciebie folderze.</string>
+    <string name="sync_clear_note">Inne synchronizowane urządzenia zachowają swoją historię.</string>
+    <string name="sync_history_off">Historia słuchania nie jest zapisywana na tym urządzeniu, więc nie jest synchronizowana.</string>
+    <string name="sync_turn_off_others">Pliki innych urządzeń w tym folderze zawierają też to, co otrzymały one od tego urządzenia.</string>
+    <string name="sync_delete_failed">Nie udało się usunąć plików, więc synchronizacja jest nadal włączona.</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: %2$d utwór z jego list nie znajduje się na tym urządzeniu</item>
+        <item quantity="few">%1$s: %2$d utwory z jego list nie znajdują się na tym urządzeniu</item>
+        <item quantity="many">%1$s: %2$d utworów z jego list nie znajduje się na tym urządzeniu</item>
+        <item quantity="other">%1$s: %2$d utworu z jego list nie znajduje się na tym urządzeniu</item>
+    </plurals>
+</resources>

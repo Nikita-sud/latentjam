@@ -324,6 +324,18 @@ internal class FileFavoritesStore : FavoritesStore {
     }
 }
 
+private class IosPrivateLineFiles : PrivateLineFiles {
+    private fun path(name: String): String = appSupportFile(name) ?: error("No private directory")
+
+    override suspend fun read(name: String): List<String> = withContext(Dispatchers.Default) {
+        buildList { readFileLines(path(name), name) { add(it) } }
+    }
+
+    override suspend fun write(name: String, lines: List<String>): Unit = withContext(Dispatchers.Default) {
+        replaceFileLines(path(name), lines, name)
+    }
+}
+
 public actual fun listeningHistoryModule(): Module = module {
     single<HistoryStore> { FileHistoryStore() }
     single<ListeningHistory> { DefaultListeningHistory(store = get()) }
@@ -341,6 +353,7 @@ public actual fun listeningHistoryModule(): Module = module {
     single { SmartImpressionLog(store = get()) }
     single<FavoriteTimeStore> { FileFavoriteTimeStore() }
     single { FavoriteTimes(store = get()) }
+    single<PrivateLineFiles> { IosPrivateLineFiles() }
 }
 
 public actual fun epochMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()

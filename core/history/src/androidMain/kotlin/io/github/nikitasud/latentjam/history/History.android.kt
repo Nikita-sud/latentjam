@@ -212,6 +212,16 @@ internal class FileFavoritesStore internal constructor(private val file: File) :
     }
 }
 
+private class AndroidPrivateLineFiles(private val context: Context) : PrivateLineFiles {
+    override suspend fun read(name: String): List<String> = withContext(Dispatchers.IO) {
+        File(context.filesDir, name).let { if (it.exists()) it.readLines() else emptyList() }
+    }
+
+    override suspend fun write(name: String, lines: List<String>): Unit = withContext(Dispatchers.IO) {
+        File(context.filesDir, name).atomicReplace { writer -> lines.forEach { writer.write(it); writer.write("\n") } }
+    }
+}
+
 public actual fun listeningHistoryModule(): Module = module {
     single<HistoryStore> { FileHistoryStore(context = get()) }
     single<ListeningHistory> { DefaultListeningHistory(store = get()) }
@@ -229,6 +239,7 @@ public actual fun listeningHistoryModule(): Module = module {
     single { SmartImpressionLog(store = get()) }
     single<FavoriteTimeStore> { FileFavoriteTimeStore(context = get()) }
     single { FavoriteTimes(store = get()) }
+    single<PrivateLineFiles> { AndroidPrivateLineFiles(context = get()) }
 }
 
 public actual fun epochMillis(): Long = System.currentTimeMillis()

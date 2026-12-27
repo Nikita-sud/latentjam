@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sync between devices through a folder: Settings, Backup. -->
+<resources>
+    <string name="sync_title">फ़ोल्डर के ज़रिए सिंक</string>
+    <string name="sync_body">आपके सभी डिवाइस पर प्लेलिस्ट, पसंदीदा और सुनने का इतिहास एक जैसा रखता है। LatentJam के पास इंटरनेट की पहुँच नहीं है: यह सिर्फ़ आपके चुने हुए फ़ोल्डर को पढ़ता है और उसमें लिखता है। उस फ़ोल्डर को डिवाइसों के बीच, दोनों दिशाओं में, पहुँचाने का काम Syncthing जैसे किसी दूसरे ऐप को करना होगा। संगीत फ़ाइलें कॉपी नहीं होतीं।</string>
+    <string name="sync_warning">प्लेलिस्ट और गानों के नाम, और आपने क्या और कब सुना, यह सब इस फ़ोल्डर में बिना एन्क्रिप्शन वाली फ़ाइलों में लिखा जाता है। जो भी ऐप, व्यक्ति या डिवाइस इस फ़ोल्डर को खोल सकता है, वह इन्हें पढ़ सकता है। दूसरे डिवाइस पर आपने जो सुना, वह भी आंकड़ों और SMART में गिना जाता है।</string>
+    <string name="sync_choose">फ़ोल्डर चुनें</string>
+    <string name="sync_change">फ़ोल्डर बदलें</string>
+    <string name="sync_folder">फ़ोल्डर: %1$s</string>
+    <string name="sync_now">अभी सिंक करें</string>
+    <string name="sync_running">सिंक हो रहा है…</string>
+    <string name="sync_done">यह डिवाइस और फ़ोल्डर एक-दूसरे से मेल खाते हैं।</string>
+    <string name="sync_no_devices">अभी तक किसी दूसरे डिवाइस ने इस फ़ोल्डर में कुछ नहीं लिखा है।</string>
+    <string name="sync_no_access">LatentJam अब इस फ़ोल्डर को नहीं खोल सकता। इसे फिर से चुनें।</string>
+    <string name="sync_folder_missing">यह फ़ोल्डर अभी मौजूद नहीं है। मेमोरी कार्ड वापस लगाएँ या कोई दूसरा फ़ोल्डर चुनें।</string>
+    <string name="sync_failed">फ़ोल्डर को पढ़ा या उसमें लिखा नहीं जा सका। LatentJam फिर से कोशिश करेगा।</string>
+    <string name="sync_no_library">इस डिवाइस पर अभी तक कोई गाना नहीं मिला है, इसलिए दूसरे डिवाइस से कुछ भी नहीं लाया गया।</string>
+    <string name="sync_later_version">किसी दूसरे डिवाइस पर LatentJam का नया वर्शन है। इस डिवाइस पर ऐप अपडेट करें।</string>
+    <string name="sync_unreadable">कुछ फ़ाइलें ख़राब हैं या पूरी नहीं पहुँची हैं। LatentJam उन्हें फिर से पढ़ने की कोशिश करेगा।</string>
+    <string name="sync_listens_waiting">दूसरे डिवाइस का सुनने का पूरा इतिहास इस डिवाइस पर नहीं समाता।</string>
+    <string name="sync_turn_off">सिंक बंद करें</string>
+    <string name="sync_turn_off_body">जो पहले ही आ चुका है, वह इस डिवाइस पर रहेगा। अगर आप इस डिवाइस की फ़ाइलें मिटाते हैं, तो दूसरे डिवाइस पर उनकी कॉपी रह सकती हैं।</string>
+    <string name="sync_keep_files">फ़ाइलें रखें</string>
+    <string name="sync_delete_files">इस डिवाइस की फ़ाइलें मिटाएँ</string>
+    <string name="sync_privacy_note">सिंक चालू है: प्लेलिस्ट, पसंदीदा और सुनने का इतिहास आपके चुने हुए फ़ोल्डर में भी लिखे जाते हैं।</string>
+    <string name="sync_clear_note">सिंक में शामिल दूसरे डिवाइस अपना इतिहास बनाए रखते हैं।</string>
+    <string name="sync_history_off">इस डिवाइस पर सुनने का इतिहास सहेजा नहीं जाता, इसलिए वह सिंक नहीं होता।</string>
+    <string name="sync_turn_off_others">इस फ़ोल्डर में दूसरे डिवाइस की फ़ाइलों में वह भी है जो उन्हें इस डिवाइस से मिला।</string>
+    <string name="sync_delete_failed">फ़ाइलें मिटाई नहीं जा सकीं, इसलिए सिंक अब भी चालू है।</string>
+    <plurals name="sync_device_absent">
+        <item quantity="one">%1$s: इसकी सूचियों का %2$d गाना इस डिवाइस पर नहीं है</item>
+        <item quantity="other">%1$s: इसकी सूचियों के %2$d गाने इस डिवाइस पर नहीं हैं</item>
+    </plurals>
+</resources>
