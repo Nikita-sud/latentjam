@@ -734,6 +734,11 @@ it: Porta tutto in primo piano
 en: Find duplicates
 it: Trova duplicati
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+it: Eliminati: %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 it: “%1$s” verrà spostato nel Cestino.

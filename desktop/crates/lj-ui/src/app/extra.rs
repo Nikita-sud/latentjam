@@ -918,8 +918,8 @@ fn kind_of(t: &lj_tags::TagSnapshot, path: &Path) -> String {
             .extension()
             .map(|e| e.to_string_lossy().to_uppercase())
             .unwrap_or_else(|| "MP4".into()),
-        // "Matroska" or "WebM".
-        F::Matroska => t.version.clone(),
+        // "Matroska" or "WebM"; "WAV" or "AIFF".
+        F::Matroska | F::Riff => t.version.clone(),
     }
 }
 
@@ -1034,7 +1034,8 @@ impl App {
         let scanned = self.x.scanned.clone();
         self.x.hidden_rows = hidden_rows(&self.x.scanned, &self.x.stores.hidden_set);
         let mut hidden = self.x.stores.hidden_set.clone();
-        // A file caught mid-replace is not played until it is finished (`withoutFilesUnderRepair`).
+        // A file caught mid-replace is not played until it is finished (`withoutFilesUnderRepair`),
+        // nor queued by SMART, nor analysed: part of its bytes are new and part old.
         hidden.extend(self.interrupted.repairing());
         // The analysis gets every scanned file (hidden ones keep their analysis but are not
         // analysed), once a scan of this session has finished. Rows of files no longer there are
@@ -1044,7 +1045,7 @@ impl App {
         if self.x.scanned_once && hidden_known {
             self.deps.analysis.set_library(
                 self.x.scanned.clone(),
-                self.x.stores.hidden_set.iter().cloned(),
+                hidden.iter().cloned(),
                 (*self.x.scan_reach).clone(),
             );
         }
@@ -1054,7 +1055,7 @@ impl App {
             // Before the first scan of this session the reach vouches for nothing.
             self.deps.smart.set_library(
                 self.x.scanned.clone(),
-                self.x.stores.hidden_set.iter().cloned().collect(),
+                hidden.iter().cloned().collect(),
                 (*self.x.scan_reach).clone(),
             );
         }
@@ -1799,7 +1800,7 @@ impl App {
 
     /// F: the selected tracks, else the playing one.
     pub(super) fn key_favorite(&mut self) -> Task<Message> {
-        let songs = self.songs_for_key();
+        let songs = self.songs_for_key(true);
         if songs.is_empty() {
             return Task::none();
         }
@@ -1807,14 +1808,25 @@ impl App {
     }
 
     /// What a key acts on: the queue's row or the page's selection, whichever was picked last,
-    /// else the playing track (the selection of a page out of sight does not count).
-    fn songs_for_key(&mut self) -> Arc<[usize]> {
+    /// else the playing track (the selection of a page out of sight does not count). `standing`:
+    /// for a merged copy in the player, the song kept for it ([`App::standing_song`]).
+    fn songs_for_key(&mut self, standing: bool) -> Arc<[usize]> {
         if let Some(i) = self.queue_in_hand() {
-            self.queue_song(i).into_iter().collect()
+            let song = if standing {
+                self.queue_standing(i)
+            } else {
+                self.queue_song(i)
+            };
+            song.into_iter().collect()
         } else if let Some(card) = self.foryou_ringed() {
             card.into_iter().collect()
         } else if self.page_hidden() || self.list.sel.is_empty() {
-            self.playing_song().into_iter().collect()
+            let song = if standing {
+                self.playing_standing()
+            } else {
+                self.playing_song()
+            };
+            song.into_iter().collect()
         } else {
             self.selected_songs()
         }
@@ -1822,7 +1834,7 @@ impl App {
 
     pub(super) fn key_info(&mut self) -> Task<Message> {
         if let Some(i) = self.queue_in_hand() {
-            return match self.queue_song(i) {
+            return match self.queue_standing(i) {
                 Some(s) => self.update_x(X::Info(s)),
                 None => Task::none(),
             };
@@ -1844,7 +1856,7 @@ impl App {
             // A group has no information of its own.
             Some(_) if self.only_group().is_some() => return Task::none(),
             Some(super::library::Item::Row(_, i)) if self.page.is_track_list() => Some(*i),
-            _ => self.playing_song(),
+            _ => self.playing_standing(),
         };
         match song {
             Some(s) => self.update_x(X::Info(s)),
@@ -1853,7 +1865,7 @@ impl App {
     }
 
     pub(super) fn key_edit(&mut self) -> Task<Message> {
-        let songs = self.songs_for_key();
+        let songs = self.songs_for_key(false);
         if songs.is_empty() {
             return Task::none();
         }
@@ -3415,7 +3427,7 @@ impl App {
     /// The heart of the bar and the big player: filled when the playing track is a favorite.
     pub fn heart<'a>(&self, size: f32, isz: f32, fg: iced::Color) -> iced::Element<'a, Message> {
         let p = self.look.p;
-        let song = self.playing_song();
+        let song = self.playing_standing();
         let on = song.is_some_and(|i| {
             self.lib
                 .core

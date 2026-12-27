@@ -734,6 +734,11 @@ fr: Tout ramener au premier plan
 en: Find duplicates
 fr: Rechercher les doublons
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+fr: Supprimés : %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 fr: « %1$s » sera placé dans la Corbeille.

@@ -88,7 +88,7 @@ impl Report {
     }
 
     /// The snackbar's words (App.kt's `deleteTrack`): a summary when part of it went, or when a
-    /// file of several did not; else "Track deleted" or the failure. The files kept because
+    /// file of several did not; else "Track deleted", how many went, or the failure. The files kept because
     /// another track plays them are said apart, after (the phone has no links to files).
     pub fn message(&self) -> Option<String> {
         let shared =
@@ -122,6 +122,8 @@ impl Report {
             s::file_in_use().to_string()
         } else if self.failed > 0 {
             failed_words().to_string()
+        } else if deleted > 1 {
+            fmt(tmpl::tracks_deleted(), &[&deleted])
         } else {
             s::track_deleted().to_string()
         })
@@ -679,7 +681,11 @@ mod tests {
         };
         assert_eq!(r(0, 0).message(), None);
         assert_eq!(r(1, 0).message().as_deref(), Some(s::track_deleted()));
-        assert_eq!(r(3, 0).message().as_deref(), Some(s::track_deleted()));
+        assert_eq!(
+            r(3, 0).message(),
+            Some(fmt(tmpl::tracks_deleted(), &[&3usize]))
+        );
+        assert!(r(3, 0).message().is_some_and(|m| m.contains('3')));
         assert_eq!(r(0, 1).message().as_deref(), Some(failed_words()));
         let summary =
             |d: usize, f: usize| fmt(tmpl::track_delete_summary(), &[&d, &0usize, &f, &0usize]);

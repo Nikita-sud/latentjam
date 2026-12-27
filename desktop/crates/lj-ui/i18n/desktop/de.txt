@@ -734,6 +734,11 @@ de: Alle nach vorne bringen
 en: Find duplicates
 de: Duplikate suchen
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+de: Gelöscht: %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 de: „%1$s“ wird in den Papierkorb verschoben.

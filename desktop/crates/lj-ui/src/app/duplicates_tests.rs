@@ -181,12 +181,21 @@ fn texts(r: &iced::Renderer, app: &App) -> Vec<(String, Rectangle)> {
 }
 
 fn click(r: &iced::Renderer, app: &App, at: Point) -> Vec<Message> {
-    let mut root = app.view();
+    click_in(r, app.view(), app.size, at)
+}
+
+/// A click at `at` in `root`, laid out in `size`.
+fn click_in(
+    r: &iced::Renderer,
+    mut root: iced::Element<'_, Message>,
+    size: Size,
+    at: Point,
+) -> Vec<Message> {
     let mut tree = Tree::new(&root);
     let node = root
         .as_widget_mut()
-        .layout(&mut tree, r, &Limits::new(Size::ZERO, app.size));
-    let viewport = Rectangle::with_size(app.size);
+        .layout(&mut tree, r, &Limits::new(Size::ZERO, size));
+    let viewport = Rectangle::with_size(size);
     let mut messages = Vec::new();
     for event in [
         iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
@@ -2364,6 +2373,94 @@ fn the_window_finishes_a_merge_left_from_the_last_run() {
     let snack = a.x.snack.as_ref().expect("a snackbar");
     assert_eq!(snack.text, s::dup_merged());
     assert!(snack.undo.is_none());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A merged copy that plays on, and stands in the queue, is the song kept for it: its heart, F,
+/// the menu and the saved queue are that song's; its tags and its file are not.
+#[test]
+fn a_merged_copy_that_still_plays_is_the_kept_song() {
+    use crate::app::Act;
+    use crate::ui::menu::Entry;
+    let root = scratch("standing");
+    let data = root.join("data");
+    let tracks = tracks(&root);
+    write_song_files(&tracks);
+    let (kept, copy, other) = (
+        tracks[0].id.0.clone(),
+        tracks[1].id.0.clone(),
+        tracks[2].id.0.clone(),
+    );
+    write_vectors(&root.join("vectors"), &tracks);
+    let r = renderer();
+    let mut a = window(&root);
+    find(&r, &mut a, &root.join("vectors"));
+    let job = a.merge_job_now(vec![(a.dups.groups[0].clone(), kept.clone())], false);
+    let m = merge_job(job);
+    assert!(m.ok);
+    let _ = a.update(dp(Dp::Merged(Arc::new(m))));
+    // The library read again, without the copy.
+    let left: Vec<Track> = (tracks.iter())
+        .filter(|t| t.id.0 != copy)
+        .cloned()
+        .collect();
+    let lib = Arc::new(Lib::build(Arc::from(left)));
+    let _ = a.update(Message::LibraryReady(a.scan_generation, lib));
+    let row = |n: usize| lj_player::TrackDescriptor::from(&tracks[n]);
+    a.ps.track = Some(row(1));
+    a.ps.queue = vec![row(1), row(2)].into();
+    a.ps.queue_index = 0;
+    assert_eq!(a.playing_song(), None);
+    assert_eq!(a.playing_standing(), a.lib.by_id.get(&kept).copied());
+
+    // The heart, pressed, then F.
+    let heart = |a: &App| {
+        let heart = a.heart(36.0, 20.0, iced::Color::WHITE);
+        click_in(&r, heart, Size::new(200.0, 200.0), Point::new(18.0, 18.0))
+    };
+    for m in heart(&a) {
+        let _ = a.update(m);
+    }
+    assert_eq!(a.x.stores.favorite_list, [kept.clone()]);
+    let menu = a.player_menu();
+    let on = |label: &str| {
+        menu.iter().any(|e| {
+            matches!(e, Entry::Item(i)
+                if i.label == label && (i.action.is_some() || i.submenu.is_some()))
+        })
+    };
+    assert!(on(s::remove_favorite()), "the heart shows");
+    assert!(on(s::add_to_playlist()) && on(s::information()) && on(s::no_rec_track()));
+    assert!(!on(s::edit_tags()) && !on(s::delete_from_device()));
+    let _ = a.key_favorite();
+    assert!(a.x.stores.favorite_list.is_empty());
+
+    // The queue saved as a playlist: the kept song in the copy's place, and once.
+    let saved = |a: &App| {
+        let menu = a.save_queue_menu();
+        let songs = menu.iter().find_map(|e| match e {
+            Entry::Item(i) => match &i.action {
+                Some(Act::X(X::NewPlaylist(songs))) => Some(Arc::clone(songs)),
+                _ => None,
+            },
+            Entry::Divider => None,
+        });
+        a.ids(&songs.expect("New playlist"))
+    };
+    assert_eq!(saved(&a), [kept.clone(), other.clone()]);
+    a.ps.queue = vec![row(1), row(2), row(0)].into();
+    assert_eq!(saved(&a), [other, kept.clone()]);
+    drop(a);
+
+    // The next start reads where the copy went with its first library.
+    let mut a = window(&root);
+    assert!(a.dups.merges.is_empty());
+    for m in finish(a.duplicates_after_library()) {
+        let _ = a.update(m);
+    }
+    assert_eq!(a.dups.merges.survivor(&copy), kept);
+    assert_eq!(records::merges(&data).survivor(&copy), kept);
     drop(a);
     let _ = std::fs::remove_dir_all(&root);
 }

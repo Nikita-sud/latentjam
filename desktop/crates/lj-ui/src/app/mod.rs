@@ -1422,6 +1422,26 @@ impl App {
         self.lib.by_id.get(&t.id.0).copied()
     }
 
+    /// The track that stands for `id`: itself while the library shows it, else the one a merge of
+    /// duplicates kept for it. A merged copy that plays on, or still stands in the queue, is the
+    /// kept track's song: a heart or a playlist row under its own id would be in no list.
+    pub(super) fn standing_id(&self, id: &str) -> String {
+        let shown = |id: &str| self.lib.by_id.contains_key(id);
+        self.dups.merges.survivor_of(id, &shown)
+    }
+
+    /// Song index of the track that stands for `id` ([`Self::standing_id`]), when it is in the
+    /// library. Not for what is done to the file itself (its tags, the Trash): that is the kept
+    /// track's file.
+    pub(super) fn standing_song(&self, id: &str) -> Option<usize> {
+        self.lib.by_id.get(&self.standing_id(id)).copied()
+    }
+
+    /// [`Self::standing_song`] of the playing track.
+    pub(super) fn playing_standing(&self) -> Option<usize> {
+        self.standing_song(&self.ps.track.as_ref()?.id.0)
+    }
+
     pub fn is_dark(&self) -> bool {
         match self.settings.theme {
             ThemePref::Dark => true,

@@ -731,6 +731,11 @@ zh-Hans: 前置全部窗口
 en: Find duplicates
 zh-Hans: 查找重复项
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+zh-Hans: 已删除：%1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 zh-Hans: “%1$s”将被移到废纸篓。

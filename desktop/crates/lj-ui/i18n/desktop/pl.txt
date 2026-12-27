@@ -737,6 +737,11 @@ pl: Wszystko na wierzch
 en: Find duplicates
 pl: Znajdź duplikaty
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+pl: Usunięto: %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 pl: „%1$s” zostanie przeniesiony do Kosza.

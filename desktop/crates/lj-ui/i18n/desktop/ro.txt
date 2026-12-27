@@ -737,6 +737,11 @@ ro: Adu-le pe toate în față
 en: Find duplicates
 ro: Găsește duplicatele
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+ro: Șterse: %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 ro: „%1$s” va fi mutată în Coș.

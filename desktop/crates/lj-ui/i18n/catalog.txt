@@ -928,6 +928,8 @@ dup_find : Find duplicates
 delete_track_title = dialog_delete_track_title
 delete_tracks_title = dialog_delete_tracks_title
 track_deleted = snack_track_deleted
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+tracks_deleted : Deleted: %1$d
 track_delete_summary = snack_track_delete_summary
 ## Delete from device, one track (macOS, Linux): %1$s is its title.
 delete_track_trash : "%1$s" will be moved to the Trash.

@@ -182,10 +182,13 @@ impl App {
     }
 
     /// The queue's "Add to playlist": its songs in the queue's order. A file opened from
-    /// outside is in no library a playlist names, so it is left out (App.kt:3939).
+    /// outside is in no library a playlist names, so it is left out (App.kt:3939). A merged copy
+    /// goes in as the song kept for it, and not beside that song.
     pub(super) fn save_queue_menu(&self) -> Vec<Entry<Act>> {
-        let songs: Arc<[usize]> = (self.ps.queue.iter())
-            .filter_map(|t| self.lib.by_id.get(&t.id.0).copied())
+        let queue = self.ps.queue.iter().map(|t| t.id.0.clone()).collect();
+        let ids = lj_backup::merges::merged_list(queue, &|id| self.standing_id(id));
+        let songs: Arc<[usize]> = (ids.iter())
+            .filter_map(|id| self.lib.by_id.get(id).copied())
             .collect();
         self.playlist_targets(&songs)
     }
@@ -439,11 +442,7 @@ impl App {
     pub(super) fn queue_menu(&self, i: usize) -> Vec<Entry<Act>> {
         let len = self.ps.queue.len();
         let current = self.ps.queue_index;
-        let song = self
-            .ps
-            .queue
-            .get(i)
-            .and_then(|t| self.lib.by_id.get(&t.id.0).copied());
+        let song = self.queue_standing(i);
         let album = song.and_then(|s| self.lib.album_key(s));
         // "Play next" in the queue moves the row to just after the playing one.
         let next_slot = if current < 0 {
@@ -503,7 +502,9 @@ impl App {
     }
 
     pub(super) fn player_menu(&self) -> Vec<Entry<Act>> {
-        let song = self.playing_song();
+        let song = self.playing_standing();
+        // Its tags and its file are its own, not those of the song kept for it.
+        let own: Option<Arc<[usize]>> = self.playing_song().map(|s| Arc::from([s]));
         let one: Option<Arc<[usize]>> = song.map(|s| Arc::from([s]));
         let album = song.and_then(|s| self.lib.album_key(s));
         let has_track = self.ps.track.is_some();
@@ -581,7 +582,7 @@ impl App {
             item(
                 s::edit_tags(),
                 Icon::Edit,
-                one.clone().and_then(|o| x(X::EditTags(o))),
+                own.clone().and_then(|o| x(X::EditTags(o))),
             )
             .hint("Ctrl E")
             .into(),
@@ -605,13 +606,13 @@ impl App {
             item(
                 s::remove_from_app(),
                 Icon::VisibilityOff,
-                one.clone().and_then(|o| x(X::Hide(o))),
+                one.and_then(|o| x(X::Hide(o))),
             )
             .into(),
             item(
                 s::delete_from_device(),
                 Icon::Delete,
-                one.and_then(|o| x(X::Delete(o)))
+                own.and_then(|o| x(X::Delete(o)))
                     .filter(|_| lj_platform::trash::AVAILABLE),
             )
             .danger()

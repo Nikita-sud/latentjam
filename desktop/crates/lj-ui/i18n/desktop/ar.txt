@@ -746,6 +746,11 @@ ar: إحضار الكل إلى الأمام
 en: Find duplicates
 ar: البحث عن التكرارات
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+ar: تم الحذف: %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 ar: سيتم نقل «%1$s» إلى سلة المهملات.

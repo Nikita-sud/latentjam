@@ -737,6 +737,11 @@ ru: Все окна — на передний план
 en: Find duplicates
 ru: Найти дубликаты
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+ru: Удалено: %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 ru: «%1$s» будет перемещён в Корзину.

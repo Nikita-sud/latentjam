@@ -155,6 +155,68 @@ fn exclusions_that_cannot_be_read_are_said_once_and_read_again_when_the_window_c
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A file whose tag save stopped while its bytes were replaced is out of SMART's library as it is
+/// out of the window's. SMART names the excluded artists that hide a song only for the songs it is
+/// not told are hidden: that is how its hidden set is seen here.
+#[test]
+fn smart_is_not_given_a_file_whose_tag_save_stopped_half_way() {
+    use crate::app::interrupted::{self, Is};
+    use crate::test_wait::{wait_until, SLOW_MACHINE};
+    use lj_tags::write::{FileRecoveryDirectory, Journal, JournalRecord, JournalState};
+    let root = scratch("lists-half-saved");
+    let mut a = booted(&root);
+    // Two songs of one artist, who is excluded.
+    let (torn, whole) = ("s00", "s05");
+    let _ = a.rebuild_library();
+    let song = *a.lib.by_id.get(torn).unwrap();
+    let _ = a.update(Message::X(X::ExcludeArtist(song)));
+    let hides = |a: &App, id: &str| !a.deps.smart.artists_hiding(id).is_empty();
+    wait_until("SMART has both songs", SLOW_MACHINE, || {
+        hides(&a, torn) && hides(&a, whole)
+    });
+
+    let file = root.join("s00.flac");
+    std::fs::write(&file, b"half old, half new").unwrap();
+    let mut record = JournalRecord::new("w1", torn, JournalState::Replacing, 10, 10);
+    record.path = Some(file.to_string_lossy().into_owned());
+    let dir = interrupted::recovery_dir(&a.deps.dirs.data);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = FileRecoveryDirectory::new(&dir);
+    Journal::new(&store).append(&record).unwrap();
+    let read = interrupted::read(&dir, true, &std::collections::HashMap::new());
+    let _ = a.update(Message::Interrupted(Is::Read(Arc::new(read))));
+    assert!(a.interrupted.repairing().contains(torn));
+    let _ = a.rebuild_library();
+    wait_until("SMART leaves the song out", SLOW_MACHINE, || {
+        !hides(&a, torn)
+    });
+    assert!(hides(&a, whole));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn excluded_artists_go_by_the_alphabet() {
+    use crate::app::extra::Section;
+    use crate::app::Page;
+    let root = scratch("lists-excluded-artists");
+    let r = super::sound_shots::renderer();
+    let mut a = booted(&root);
+    let names = ["Zebra", "apple", "Élan"].map(String::from);
+    a.x.stores.set_artists_excluded(&names, true).unwrap();
+    a.size = iced::Size::new(1280.0, 9000.0);
+    let _ = a.update(Message::Go(Page::Settings));
+    let _ = a.update(Message::X(X::Section(Section::Smart)));
+    let mut shown: Vec<(f32, String)> = super::sound_shots::texts(&r, &a)
+        .into_iter()
+        .filter(|(t, _)| names.contains(t))
+        .map(|(t, at)| (at.y, t))
+        .collect();
+    shown.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let shown: Vec<&str> = shown.iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(shown, ["apple", "Élan", "Zebra"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn an_export_that_leaves_something_out_says_how_much() {
     let root = scratch("lists-left-out");

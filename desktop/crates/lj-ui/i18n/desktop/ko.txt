@@ -731,6 +731,11 @@ ko: 모두 앞으로 가져오기
 en: Find duplicates
 ko: 중복 찾기
 
+[tracks_deleted]
+## A snackbar after several tracks went to the Trash: %1$d is how many (one alone is track_deleted).
+en: Deleted: %1$d
+ko: 삭제: %1$d
+
 [delete_track_trash]
 en: "%1$s" will be moved to the Trash.
 ko: ‘%1$s’ 항목이 휴지통으로 이동됩니다.

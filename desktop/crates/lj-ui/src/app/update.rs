@@ -915,7 +915,7 @@ impl App {
                 };
                 if away && a == Action::Favorite {
                     // What a page out of sight has selected is not what the listener means.
-                    let song = self.playing_song().into_iter().collect();
+                    let song = self.playing_standing().into_iter().collect();
                     return now.chain(self.update(Message::X(super::extra::X::Favorite(song))));
                 }
                 let shown = if away && a.wants_window() {
@@ -1780,6 +1780,11 @@ impl App {
     pub(super) fn queue_song(&self, i: usize) -> Option<usize> {
         let id = &self.ps.queue.get(i)?.id.0;
         self.lib.by_id.get(id).copied()
+    }
+
+    /// The song that stands for row `i` of the queue ([`App::standing_song`]).
+    pub(super) fn queue_standing(&self, i: usize) -> Option<usize> {
+        self.standing_song(&self.ps.queue.get(i)?.id.0)
     }
 
     /// Row `from` put at `to`; it stays in hand there, so the keys pressed again move it on.

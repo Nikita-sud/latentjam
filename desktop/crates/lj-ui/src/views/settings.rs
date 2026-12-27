@@ -1402,7 +1402,10 @@ fn exclusions<'a>(app: &'a App) -> El<'a> {
             Message::X(X::IncludeTrackId(t.id.clone())),
         ));
     }
-    for artist in ex.artists.iter() {
+    // By the alphabet, as the songs above.
+    let mut artists: Vec<&String> = ex.artists.iter().collect();
+    artists.sort_by_cached_key(|a| lj_library::song_sorting::sort_key(Some(a.as_str())));
+    for artist in artists {
         list = list.push(back(
             artist.clone(),
             Icon::PersonOff,

@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use iced::Task;
 use lj_backup::dismissals::Exclusions;
+use lj_backup::merges::MergeMap;
 use lj_core::DecoderFactory;
 use lj_duplicates::merge::{MergeError, MergeHooks, MergeJournal, MergeOutcome};
 use lj_duplicates::pending::{self, CopyState, Pending, PendingMerge};
@@ -72,8 +73,8 @@ pub enum Dp {
     HideCopy(String, String),
     /// An undo ended; whether it wrote everything.
     Undone(bool),
-    /// The record of merged copies was brought up to date after a library read.
-    RecordChecked,
+    /// The record of merged copies, brought up to date after a library read.
+    RecordChecked(Arc<MergeMap>),
     /// What became of a merge left from before (at the start).
     Leftover(Leftover),
 }
@@ -121,6 +122,9 @@ pub struct DupState {
     pub picks: HashSet<String>,
     /// A merge, a verdict or an undo is being written.
     pub busy: bool,
+    /// Where each merged copy went, as the record says: read with the library (so at the start,
+    /// and after a restore) and after a merge or its undo.
+    pub merges: Arc<MergeMap>,
     cancel: Option<Arc<AtomicBool>>,
 }
 
@@ -1480,7 +1484,7 @@ impl App {
                             eprintln!(
                                 "[duplicates] hidden tracks not read, no merge forgotten: {e}"
                             );
-                            return;
+                            return Arc::new(records::merges(&dir));
                         }
                     };
                     if let Err(e) = records::forget_shown_in(
@@ -1491,8 +1495,9 @@ impl App {
                     ) {
                         eprintln!("[duplicates] merge record not updated: {e}");
                     }
+                    Arc::new(records::merges(&dir))
                 },
-                |_| dp(Dp::RecordChecked),
+                |merges| dp(Dp::RecordChecked(merges)),
             ));
         }
         if self.dups.asked && !self.dups.busy && self.settings.smart_enabled {
@@ -1552,6 +1557,8 @@ impl App {
         stores.lists_revision += self.x.stores.lists_revision + 1;
         stores.exclusions_revision += self.x.stores.exclusions_revision + 1;
         self.x.stores = stores;
+        // One more small file beside those: a heart pressed next is the kept song's.
+        self.dups.merges = Arc::new(records::merges(&self.deps.dirs.data));
         self.rebuild();
         Task::batch([self.rebuild_library(), self.reread_history()])
     }
@@ -1773,7 +1780,10 @@ impl App {
                 let snack = self.snack(s::hidden(1), Some(Undo::Hide(ids)));
                 Task::batch([rebuild, snack])
             }
-            Dp::RecordChecked => Task::none(),
+            Dp::RecordChecked(merges) => {
+                self.dups.merges = merges;
+                Task::none()
+            }
             Dp::Leftover(left) => {
                 self.dups.busy = false;
                 if left == Leftover::None {
