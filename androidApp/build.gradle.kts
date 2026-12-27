@@ -68,7 +68,7 @@ android {
         applicationId = "io.github.nikitasud.latentjam.kmp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 51
+        versionCode = 52
         versionName = "1.0.0"
     }
 
