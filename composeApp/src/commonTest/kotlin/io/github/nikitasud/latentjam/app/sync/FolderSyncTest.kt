@@ -368,6 +368,27 @@ class FolderSyncTest {
     }
 
     @Test
+    fun anOwnMonthCutShortIsWrittenAgainAlsoAfterAnotherFile() = runTest {
+        val a = device("phone", 1, "X")
+        a.sync.pass()
+        a.listen("X", clock.next())
+        a.folder.cutNextWriteAfter = 2
+        a.sync.publish(withHistory = true)
+        assertEquals(SyncProblem.FAILED, a.sync.status.value.problem)
+        a.start()
+        clock.next()
+        // The heart is written first.
+        a.heart("X")
+        a.sync.pass()
+        val b = device("tablet", 2, "X")
+        carry(a, b)
+        b.sync.pass()
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(1, b.listens().size)
+        assertEquals(0, b.sync.status.value.unreadable)
+    }
+
+    @Test
     fun aClonedPhoneBecomesADeviceOfItsOwn() = runTest {
         val a = device("phone", 1, "X", "Y")
         a.heart("X")

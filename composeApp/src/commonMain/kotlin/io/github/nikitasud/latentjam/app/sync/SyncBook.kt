@@ -15,8 +15,11 @@ internal class SyncBook {
     /** Content of each own file as last written, noted before the writing. */
     val written: HashMap<String, String> = HashMap()
 
-    /** The own file that was being written; still named after a death, and then written once more. */
-    var writing: String? = null
+    /**
+     * The own files that were being written; one still named after a death or a failure may be cut short, and is written
+     * once more however many others are written before it.
+     */
+    val writing: MutableSet<String> = LinkedHashSet()
 
     /** [monthMarks] of the months as last published. */
     val months: HashMap<String, Long> = HashMap()
@@ -48,7 +51,7 @@ internal class SyncBook {
 
     fun lines(): List<String> = buildList {
         add(listOf("C", counter, clearedAtMs, historyPublishedAtMs, stateCounter).joinToString("\t"))
-        writing?.let { add("W\t$it") }
+        writing.forEach { add("W\t$it") }
         if (replacing) add("R")
         written.forEach { (name, content) -> add("F\t$name\t$content") }
         months.forEach { (month, mark) -> add("M\t$month\t$mark") }
@@ -70,7 +73,7 @@ internal class SyncBook {
                         historyPublishedAtMs = f[3].toLongOrNull() ?: 0
                         stateCounter = f[4].toLongOrNull() ?: 0
                     }
-                    "W" -> writing = f.getOrNull(1)
+                    "W" -> f.getOrNull(1)?.let(writing::add)
                     "R" -> replacing = true
                     "F" -> if (f.size >= 3) written[f[1]] = f[2]
                     "M" -> if (f.size >= 3) f[2].toLongOrNull()?.let { months[f[1]] = it }

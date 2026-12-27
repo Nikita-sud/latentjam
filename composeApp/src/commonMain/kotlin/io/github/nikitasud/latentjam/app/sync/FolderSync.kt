@@ -705,6 +705,7 @@ internal class FolderSync(
                 state.deviceId = newDeviceId()
                 save(state)
                 book.written.clear()
+                book.writing.clear()
                 book.months.clear()
                 saveBook()
                 write(folder, SyncNames.state(state.deviceId), SyncFileKind.STATE, state) { SyncFormat.published(state) }
@@ -724,7 +725,7 @@ internal class FolderSync(
         val marks = monthMarks(events, factsOf)
         val changed = marks.filter { (month, mark) ->
             val name = SyncNames.history(state.deviceId, month)
-            book.months[month] != mark || name !in names || book.writing == name
+            book.months[month] != mark || name !in names || name in book.writing
         }.keys
         if (changed.isNotEmpty()) {
             val byMonth = events.groupBy { syncMonth(it.startedAtMs) }
@@ -743,6 +744,7 @@ internal class FolderSync(
             folder.delete(name)
             book.months.remove(month)
             book.written.remove(name)
+            book.writing -= name
         }
         book.historyPublishedAtMs = now()
         saveBook()
@@ -758,15 +760,15 @@ internal class FolderSync(
         content: () -> Sequence<String>,
     ) {
         val hash = SyncFormat.contentHash(content())
-        if (!anew && book.written[name] == hash && book.writing != name) return
+        if (!anew && book.written[name] == hash && name !in book.writing) return
         book.counter++
         book.written[name] = hash
-        book.writing = name
+        book.writing += name
         if (kind == SyncFileKind.STATE) book.stateCounter = book.counter
         saveBook()
         val header = SyncHeader(kind, state.deviceId, deviceName, book.counter, now(), hash)
         folder.write(name, SyncFormat.file(header, content()))
-        book.writing = null
+        book.writing -= name
         saveBook()
     }
 
