@@ -92,7 +92,10 @@ internal fun CollectionSelection.queueSource(): QueueSource = when {
     else -> QueueSource(QueueSourceKind.COLLECTION, title)
 }
 
-private val LIBRARY_GROUP_PREFIXES = setOf("album", "artist", "genre", "folder", "foldertree", "foldertracks", "auto")
+private val LIBRARY_GROUP_PREFIXES = setOf(
+    "album", "artist", "genre", "genreartist", "genrealbum",
+    "folder", "foldertree", "foldertracks", "auto",
+)
 
 /**
  * The listening log's id for the collection a queue was started from: `playlist:<id>` for a user
@@ -128,6 +131,8 @@ internal sealed interface QueueSourceGroup {
     data class Album(val group: AlbumGroup) : QueueSourceGroup
     data class Artist(val group: ArtistGroup) : QueueSourceGroup
     data class Genre(val group: GenreGroup) : QueueSourceGroup
+    /** An artist within a genre, or an album of theirs there: only the songs of that genre. */
+    data class WithinGenre(val place: GenrePlace) : QueueSourceGroup
     data class Folder(val group: FolderGroup) : QueueSourceGroup
 
     /** A folder with everything below it, as the folder tree plays it; [key] is its [FolderNode.key] ([folderNode]). */
@@ -160,6 +165,11 @@ internal fun QueueSource.resolveGroup(catalog: LibraryCatalog?): QueueSourceGrou
             ?.let(QueueSourceGroup::Artist)
         "genre" -> catalog.genreByName(route.removePrefix("genre:"))
             ?.let(QueueSourceGroup::Genre)
+        // Whether its names are still in the library; the page itself is built off the main thread and finds the
+        // nearest step that is left ([nearestGenrePage]).
+        "genreartist", "genrealbum" -> GenrePlace.of(route)
+            ?.takeIf { catalog.genreByName(it.genre) != null }
+            ?.let(QueueSourceGroup::WithinGenre)
         // The folder list's folder, every volume's at that path; what a tapped track in the tree
         // left as its source before that source named its volume, so a saved queue may hold it.
         "folder" -> catalog.folders.firstOrNull { "folder:${it.path}" == route }

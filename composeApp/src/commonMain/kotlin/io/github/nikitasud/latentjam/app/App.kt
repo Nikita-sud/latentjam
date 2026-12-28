@@ -563,17 +563,42 @@ private fun AppShell(
             collectionOpenJob = null
             applySelectedCollection(value)
         }
+        // A step to another page of the same genre (issue #52). It waits for the catalog of the library now
+        // shown, so a song hidden or retagged a moment ago cannot come back with the page. Not a
+        // [collectionOpenJob]: a refresh of the page left behind must not swallow a press of Back.
+        var genreStepJob by remember { mutableStateOf<Job?>(null) }
+        var genreCatalog by remember { mutableStateOf<suspend () -> LibraryCatalog?>({ null }) }
+        fun stepWithinGenre(
+            from: CollectionSelection,
+            place: GenrePlace,
+            finish: CollectionSelection.() -> CollectionSelection,
+        ) {
+            genreStepJob?.cancel()
+            genreStepJob = scope.launch {
+                val page = genreCatalog()?.nearestGenrePage(place, AppGraph.settings.artistAlbumSort.value)
+                if (selectedCollection?.routeId == from.routeId) updateSelectedCollection(page?.finish())
+            }
+        }
+        /** The open page [before] once songs were taken from it: one with none left gives way to the page above it. */
+        fun showWhatIsLeft(before: CollectionSelection?, after: CollectionSelection?) {
+            val above = before?.place?.parent
+            if (after != null || before == null || above == null) {
+                updateSelectedCollection(after)
+            } else {
+                stepWithinGenre(before, above) { returnedToFrom(before) }
+            }
+        }
         // A new album order re-sorts an open artist page in place. Keyed on the collection revision
         // too: a rescan that replaces the page mid-sort restarts this against the replacement, so the
         // shown order always converges on the chosen one. A page already in that order sorts to
         // itself and is left alone, which is also how this settles after its own update.
         LaunchedEffect(artistAlbumSortChoice, collectionRevision) {
-            val open = selectedCollection?.takeIf { it.routeId.startsWith("artist:") } ?: return@LaunchedEffect
+            val open = selectedCollection?.takeIf { it.isArtistPage } ?: return@LaunchedEffect
             val resorted = open.withArtistAlbumOrder(artistAlbumSortChoice)
             if (selectedCollection === open && resorted != open) applySelectedCollection(resorted)
         }
         fun openCollection(
-            build: suspend () -> CollectionSelection,
+            build: suspend () -> CollectionSelection?,
             afterOpen: () -> Unit = {},
         ) {
             val sourceRoot = rootTabSnapshot()
@@ -592,7 +617,9 @@ private fun AppShell(
                     showSettings != sourceSettings ||
                     showNowPlaying != sourcePlayer
                 ) return@launch
-                applySelectedCollection(built)
+                // The page already open, asked for again from the player or a song's menu: its way back stays.
+                val open = selectedCollection?.takeIf { it.place != null && it.routeId == built?.routeId }
+                applySelectedCollection(if (open != null) built?.asPageOf(open) else built)
                 afterOpen()
             }
         }
@@ -624,6 +651,7 @@ private fun AppShell(
             val open = selectedCollection ?: return@withLock
             val pageIds = open.tracks.mapTo(HashSet()) { it.id }
             val rebuilt = when {
+                open.place != null -> open.refreshedGenrePage(buildCatalog(fresh), artistAlbumSortChoice)
                 open.routeId.startsWith("album:") -> refreshedAlbum(buildCatalog(fresh), pageIds)?.toSelection()
                 open.routeId.startsWith("artist:") ->
                     refreshedArtist(buildCatalog(fresh), pageIds, open.routeId.removePrefix("artist:"))
@@ -631,7 +659,7 @@ private fun AppShell(
                 else -> open.withFreshTracks(fresh.associateBy { it.id })
             }
             if (selectedCollection === open && rebuilt != null) {
-                updateSelectedCollection(rebuilt.copy(routeId = open.routeId))
+                updateSelectedCollection(rebuilt.asPageOf(open))
             }
         }
 
@@ -928,9 +956,7 @@ private fun AppShell(
             selectedCollection?.let { selection ->
                 val reconciled = selection.stillShownIn(request)
                 if (reconciled != selection) {
-                    updateSelectedCollection(
-                        reconciled?.recounted(),
-                    )
+                    showWhatIsLeft(selection, reconciled?.recounted())
                 }
             }
         }
@@ -1371,6 +1397,12 @@ private fun AppShell(
             // effect. Check live identities too before replacing the visible snapshot.
             if (catalog === current && settings.songSort.value == requested) songsBrowse = prepared
         }
+        SideEffect {
+            genreCatalog = {
+                withTimeoutOrNull(5_000L) { snapshotFlow { catalog != null && catalogSource === tracks }.first { it } }
+                catalog
+            }
+        }
         val groupOrderedCatalog = remember(catalog, groupSortOrders) { catalog?.inGroupOrder(groupSortOrders) }
         // With the songs a listed copy stands in for: playlists name them, no list of the library does.
         val tracksById = remember(catalog, libraryIndexingRequest?.shadowed) {
@@ -1407,6 +1439,10 @@ private fun AppShell(
             // In Search the results are what is on screen, whatever page or tab lies behind them; a track
             // selected before the results changed is not among them and follows as one of the rest.
             val groupOrderedSource = sheets.searchOrder(showSearch, selectedTrackIds)?.mapNotNull(tracksById::get)
+                // Artists selected on a genre's page play as they do from the Artists tab.
+                ?: selectedCollection?.artists
+                    ?.takeIf { settings.genreViews.value.genre == GenreView.GROUPS }
+                    ?.let { sheets.groupSelection.artists(it, artistAlbumSortChoice, selectedTrackIds) }
                 ?: selectedCollection
                 ?.takeIf { it.allowsTrackSelection }
                 ?.tracks
@@ -2004,7 +2040,7 @@ private fun AppShell(
                     true
                 }
                 QueueSourceKind.COLLECTION, QueueSourceKind.LIBRARY_GROUP -> {
-                    val build: suspend () -> CollectionSelection = when (source.kind) {
+                    val build: suspend () -> CollectionSelection? = when (source.kind) {
                         QueueSourceKind.COLLECTION -> {
                             // Before the catalog is built the page would open empty and stay so: the chip raises the queue.
                             if (!playlistPageResolvable(tracks, catalog, catalogSource)) return false
@@ -2043,7 +2079,10 @@ private fun AppShell(
                             } else when (val target = source.resolveGroup(catalog)) {
                                 is QueueSourceGroup.Album -> { { target.group.toSelection() } }
                                 is QueueSourceGroup.Artist -> { { target.group.toSelection(settings.artistAlbumSort.value) } }
-                                is QueueSourceGroup.Genre -> { { target.group.toSelection() } }
+                                is QueueSourceGroup.Genre -> { { genrePageOf(target.group, catalog, settings.artistAlbumSort.value) } }
+                                is QueueSourceGroup.WithinGenre -> {
+                                    { catalog?.nearestGenrePage(target.place, settings.artistAlbumSort.value) ?: selectedCollection }
+                                }
                                 is QueueSourceGroup.Folder -> { { target.group.toSelection() } }
                                 is QueueSourceGroup.FolderBranch -> {
                                     { folderNode(target.key, catalog).toTreeSelection(settings.groupSortOrders.value.folders) }
@@ -3530,7 +3569,7 @@ private fun AppShell(
                                                         )
                                                     } else {
                                                         openCollection(
-                                                            build = { genre.toSelection() },
+                                                            build = { genrePageOf(genre, catalog, settings.artistAlbumSort.value) },
                                                         )
                                                     }
                                                 }
@@ -3628,7 +3667,7 @@ private fun AppShell(
                         contentKey = { it?.routeId },
                         transitionSpec = {
                             motionPageTransform(
-                                forward = targetState != null,
+                                forward = targetState.isBelow(initialState),
                                 reduceMotion = reduceMotion,
                                 layoutDirection = layoutDirection,
                             )
@@ -3721,9 +3760,18 @@ private fun AppShell(
                             selection = selection,
                             // Only a page with albums to order offers the choice.
                             albumSort = artistAlbumSortChoice.takeIf {
-                                selection.routeId.startsWith("artist:") && selection.sections != null
+                                selection.isArtistPage && selection.sections != null
                             },
                             onAlbumSortChange = settings::setArtistAlbumSort,
+                            genreActions = selection.place?.let {
+                                rememberGenrePageActions(
+                                    settings = settings,
+                                    onOpen = { place, leftAt ->
+                                        stepWithinGenre(selection, place) { openedBelow(selection, leftAt) }
+                                    },
+                                    onToggleTracks = { updateTrackSelection(selectedTrackIds.toggleTracks(it)) },
+                                )
+                            },
                             onTrackSortChange = { choice ->
                                 if (AppGraph.settings.chooseTrackSort(selection, choice)) {
                                     selectedCollection
@@ -3786,7 +3834,12 @@ private fun AppShell(
                             },
                             onClose = {
                                 updateTrackSelection(emptySet())
-                                updateSelectedCollection(null)
+                                val above = selection.place?.parent
+                                if (above == null) {
+                                    updateSelectedCollection(null)
+                                } else {
+                                    stepWithinGenre(selection, above) { returnedToFrom(selection) }
+                                }
                             },
                             bottomInset = floatingPlayerInset,
                         )
@@ -4315,7 +4368,7 @@ private fun AppShell(
                         }
                         val appliedCollectionRevision =
                             if (collectionRevision == sourceCollectionRevision) {
-                                updateSelectedCollection(collectionAfterHide)
+                                showWhatIsLeft(collectionBeforeHide, collectionAfterHide)
                                 collectionRevision
                             } else {
                                 null
@@ -4353,6 +4406,9 @@ private fun AppShell(
                                 )
                             ) {
                                 updateSelectedCollection(collectionBeforeHide)
+                            } else if (selectedCollection?.place != null) {
+                                // The page above the emptied one is shown: the song is back in its genre there too.
+                                refreshOpenCollection()
                             }
                         }
                     }
@@ -4414,7 +4470,7 @@ private fun AppShell(
                         }
                         val appliedCollectionRevision =
                             if (collectionRevision == sourceCollectionRevision) {
-                                updateSelectedCollection(collectionAfterHide)
+                                showWhatIsLeft(collectionBeforeHide, collectionAfterHide)
                                 collectionRevision
                             } else {
                                 null
@@ -4449,6 +4505,9 @@ private fun AppShell(
                                 )
                             ) {
                                 updateSelectedCollection(collectionBeforeHide)
+                            } else if (selectedCollection?.place != null) {
+                                // The page above the emptied one is shown: the song is back in its genre there too.
+                                refreshOpenCollection()
                             }
                         }
                     }
@@ -4827,7 +4886,7 @@ private fun AppShell(
                         refresh = {
                             libraryScan.hasHiddenTracks = true
                             scanLibrary()
-                            updateSelectedCollection(selectedCollection?.let { selection ->
+                            showWhatIsLeft(selectedCollection, selectedCollection?.let { selection ->
                                 selection.filterTracksForCollection { it.id != target.id }
                                     ?.let { remaining ->
                                         remaining.recounted()
@@ -4846,7 +4905,7 @@ private fun AppShell(
                         refresh = {
                             libraryScan.hasHiddenTracks = true
                             scanLibrary()
-                            updateSelectedCollection(selectedCollection?.let { selection ->
+                            showWhatIsLeft(selectedCollection, selectedCollection?.let { selection ->
                                 selection.filterTracksForCollection { it.id !in ids }
                                     ?.let { remaining ->
                                         remaining.recounted()

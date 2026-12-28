@@ -2,4 +2,5 @@ Every song is analysed once more by a new, smaller sound model. SMART's queue fo
 Search forgives typos and a wrong keyboard layout, and finds songs by how they sound.
 Favourites, playlists and listening history can stay the same across devices through a folder you sync yourself.
 For You has a Today row, and the Map is easier to read.
-Many fixes for playback, tags, backups, duplicates and lists.
+A genre opens on its artists and their albums.
+Many fixes for playback, tags, backups and lists.

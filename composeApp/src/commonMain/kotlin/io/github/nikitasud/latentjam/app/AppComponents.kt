@@ -547,8 +547,9 @@ internal fun selectedInOrder(
  * tracks. A folder page of the tree keeps its path. Every other page's subtitle is the track count.
  */
 internal suspend fun CollectionSelection.recounted(): CollectionSelection = when {
-    routeId.startsWith("album:") -> this
-    routeId.startsWith("artist:") -> {
+    isAlbumPage -> this
+    artists != null -> copy(subtitle = genreSubtitle(artists.size, tracks.size))
+    isArtistPage -> {
         val albums = shownAlbumCount()
         copy(
             subtitle = getPluralString(Res.plurals.count_tracks, tracks.size, tracks.size) + SUBTITLE_SEPARATOR +

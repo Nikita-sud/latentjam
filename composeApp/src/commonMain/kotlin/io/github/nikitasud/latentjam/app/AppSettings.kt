@@ -589,6 +589,10 @@ interface AppSettings {
     val folderView: StateFlow<FolderView> get() = DEFAULT_FOLDER_VIEW
     fun setFolderView(view: FolderView) {}
 
+    /** Whether a genre, and an artist within one, opens on its groups (the default) or on its songs. */
+    val genreViews: StateFlow<GenreViews> get() = DEFAULT_GENRE_VIEWS
+    fun setGenreViews(views: GenreViews) {}
+
     /**
      * The folders the listener marked as albums, each by its volume and path ([AlbumFolders.keyOf]). None by
      * default, which is the library of 0.9.6; settings that store nothing keep none.

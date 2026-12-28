@@ -117,6 +117,10 @@ internal class IosAppSettings : AppSettings {
         folderViewFromPersisted(defaults.objectForKey(KEY_FOLDER_VIEW) as? String),
     )
     override val folderView: StateFlow<FolderView> = mutableFolderView.asStateFlow()
+    private val mutableGenreViews = MutableStateFlow(
+        GenreViews.fromPersisted(defaults.objectForKey(KEY_GENRE_VIEWS) as? String),
+    )
+    override val genreViews: StateFlow<GenreViews> = mutableGenreViews.asStateFlow()
     private val mutableAlbumFolders = MutableStateFlow(
         AlbumFolders.decode(defaults.objectForKey(KEY_ALBUM_FOLDERS) as? String),
     )
@@ -259,6 +263,11 @@ internal class IosAppSettings : AppSettings {
     override fun setFolderView(view: FolderView) {
         defaults.setObject(view.name, KEY_FOLDER_VIEW)
         mutableFolderView.value = view
+    }
+
+    override fun setGenreViews(views: GenreViews) {
+        defaults.setObject(views.persisted(), KEY_GENRE_VIEWS)
+        mutableGenreViews.value = views
     }
 
     override fun setAlbumFolders(folders: Set<String>) {
@@ -492,6 +501,7 @@ internal class IosAppSettings : AppSettings {
         const val KEY_FOLDER_SORT = "folder_sort"
         const val KEY_ARTIST_ALBUM_SORT = "artist_album_sort"
         const val KEY_FOLDER_VIEW = "folder_view"
+        const val KEY_GENRE_VIEWS = "genre_views"
         const val KEY_ALBUM_FOLDERS = "album_folders"
         const val KEY_CUSTOM_EQUALIZER_PRESETS = "custom_equalizer_presets"
         const val KEY_PLAYLIST_SORT_ORDERS = "playlist_sort_orders"

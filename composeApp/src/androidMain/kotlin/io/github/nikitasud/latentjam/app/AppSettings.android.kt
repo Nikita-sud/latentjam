@@ -142,6 +142,8 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
     override val artistAlbumSort: StateFlow<SortChoice<AlbumSort>> = mutableArtistAlbumSort.asStateFlow()
     private val mutableFolderView = MutableStateFlow(folderViewFromPersisted(readString(KEY_FOLDER_VIEW)))
     override val folderView: StateFlow<FolderView> = mutableFolderView.asStateFlow()
+    private val mutableGenreViews = MutableStateFlow(GenreViews.fromPersisted(readString(KEY_GENRE_VIEWS)))
+    override val genreViews: StateFlow<GenreViews> = mutableGenreViews.asStateFlow()
     private val mutableAlbumFolders = MutableStateFlow(AlbumFolders.decode(readString(KEY_ALBUM_FOLDERS)))
     override val albumFolders: StateFlow<Set<String>> = mutableAlbumFolders.asStateFlow()
     private val mutableCustomEqualizerPresets =
@@ -328,6 +330,11 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         mutableFolderView.value = view
     }
 
+    override fun setGenreViews(views: GenreViews) {
+        preferences.edit().putString(KEY_GENRE_VIEWS, views.persisted()).apply()
+        mutableGenreViews.value = views
+    }
+
     override fun setAlbumFolders(folders: Set<String>) {
         // What is shown is what is kept: a set past the stored size loses the same folders in both.
         val stored = AlbumFolders.encode(folders)
@@ -485,6 +492,7 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         const val KEY_FOLDER_SORT = "folder_sort"
         const val KEY_ARTIST_ALBUM_SORT = "artist_album_sort"
         const val KEY_FOLDER_VIEW = "folder_view"
+        const val KEY_GENRE_VIEWS = "genre_views"
         const val KEY_ALBUM_FOLDERS = "album_folders"
         const val KEY_CUSTOM_EQUALIZER_PRESETS = "custom_equalizer_presets"
         const val KEY_PLAYLIST_SORT_ORDERS = "playlist_sort_orders"

@@ -50,6 +50,7 @@ internal fun CollectionSelection.withFreshTracks(byId: Map<TrackId, TrackDescrip
     val lender = artworkUri?.let { cover -> tracks.indexOfFirst { it.artworkUri == cover } } ?: -1
     return copy(
         tracks = fresh,
+        artists = artists?.map { artist -> artist.copy(tracks = artist.tracks.map { byId[it.id] ?: it }) },
         sections = sections?.map { section -> section.copy(tracks = section.tracks.map { byId[it.id] ?: it }) },
         artworkUri = when {
             lender < 0 -> artworkUri

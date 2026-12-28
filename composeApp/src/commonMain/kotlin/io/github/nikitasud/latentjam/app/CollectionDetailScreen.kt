@@ -176,6 +176,14 @@ data class CollectionSelection(
      * album has none. Empty on every other page. The page's chapters and its album count both go by it.
      */
     val albumKeys: Map<TrackId, String> = emptyMap(),
+    /** Where a page opened from a genre stands on the way down from it; null on every other page. */
+    val place: GenrePlace? = null,
+    /** On a genre's page, the artists of [tracks], each with only those songs. */
+    val artists: List<ArtistGroup>? = null,
+    /** Where the pages above this one were left, the genre's first: Back returns to that row. */
+    val leftAt: List<ListPlace> = emptyList(),
+    /** Where the page opens when it is returned to; null at its top. */
+    val openAt: ListPlace? = null,
 )
 
 /**
@@ -205,6 +213,7 @@ internal fun CollectionSelection.filterTracksForCollection(
     val shownSections = retainedSections?.takeIf { it.size > 1 }
     return copy(
         tracks = retainedTracks,
+        artists = artists?.mapNotNull { it.keeping(retain) },
         sections = shownSections,
         railMode = if (
             railMode == CollectionRailMode.SECTION_TITLES && shownSections == null
@@ -349,6 +358,8 @@ internal fun CollectionDetailScreen(
     onAlbumSortChange: (SortChoice<AlbumSort>) -> Unit = {},
     /** Chooses the order of a page that has one, [CollectionSelection.trackSort]. */
     onTrackSortChange: (SortChoice<PlaylistSort>) -> Unit = {},
+    /** The views and rows of a page opened from a genre; null where they are not offered. */
+    genreActions: GenrePageActions? = null,
 ) {
     val selectionMode = selection.allowsTrackSelection && selectedTrackIds.isNotEmpty()
     val reorder = rememberPlaylistTrackReorder(playlist, selection, onPlaylistOrderChanged)
@@ -361,14 +372,14 @@ internal fun CollectionDetailScreen(
 
     // A new collection opens with its artwork and actions. Content reconciliation keeps the
     // route identity, so a library refresh never resets a listener's deliberate scroll position.
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(selection.openAt?.index ?: 0, selection.openAt?.offset ?: 0)
     var scrollRouteId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(selection.routeId) {
         // A return from Now Playing restores both values; only a different route starts at
         // its hero, rather than resetting the saved position when this screen re-enters.
         val route = savedRoute(selection.routeId)
         if (scrollRouteId != route) {
-            listState.scrollToItem(0)
+            listState.scrollToItem(selection.openAt?.index ?: 0, selection.openAt?.offset ?: 0)
             scrollRouteId = route
         }
     }
@@ -518,18 +529,21 @@ internal fun CollectionDetailScreen(
                 }
             }
 
+            val groupPage = remember(selection, genreActions) { GenreGroupPage.of(selection, genreActions) }
+            val shownGroups = groupPage?.shown
             val railPresentation = remember(
                 selection.routeId,
                 selection.tracks,
                 selection.sections,
                 selection.railMode,
+                shownGroups,
             ) {
-                collectionRailPresentation(selection)
+                shownGroups?.let(selection::genreGroupsRail) ?: collectionRailPresentation(selection)
             }
             val railCatalogKey = remember(railPresentation) { Any() }
             val listContentPadding = PaddingValues(bottom = bottomInset)
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (selection.railMode != CollectionRailMode.NONE &&
+                if ((shownGroups != null || selection.railMode != CollectionRailMode.NONE) &&
                     railPresentation.rail.buckets.size > 1
                 ) {
                     ListWithRail(
@@ -566,6 +580,7 @@ internal fun CollectionDetailScreen(
                             unavailableCount = unavailableCount,
                             onRemoveUnavailable = onRemoveUnavailable,
                             unavailableRemovalBusy = unavailableRemovalBusy,
+                            groupPage = groupPage,
                         )
                     }
                 } else {
@@ -597,6 +612,7 @@ internal fun CollectionDetailScreen(
                         unavailableCount = unavailableCount,
                         onRemoveUnavailable = onRemoveUnavailable,
                         unavailableRemovalBusy = unavailableRemovalBusy,
+                        groupPage = groupPage,
                     )
                 }
                 ScrollToTopButton(
@@ -623,9 +639,10 @@ private fun CollectionHero(
     onTrackSortChange: (SortChoice<PlaylistSort>) -> Unit,
     unavailableCount: Int = 0,
     onRemoveUnavailable: (() -> Unit)? = null,
+    groupPage: GenreGroupPage? = null,
 ) {
     val albumYear = remember(selection.tracks) { albumYearLabel(selection.tracks) }
-    val metadata = if (selection.routeId.startsWith("album:")) {
+    val metadata = if (selection.isAlbumPage) {
         joinBidiWrapped(listOfNotNull(selection.subtitle, albumYear,
             pluralStringResource(Res.plurals.count_tracks, selection.tracks.size, selection.tracks.size)))
     } else if (selection.routeId.startsWith(FOLDER_ROUTE_PREFIX)) {
@@ -749,6 +766,17 @@ private fun CollectionHero(
                     .graphicsLayer { alpha = if (enabled) 1f else 0.38f },
             )
         }
+        if (groupPage != null) {
+            GenreViewToggle(
+                place = groupPage.place,
+                view = if (groupPage.shown != null) GenreView.GROUPS else GenreView.SONGS,
+                enabled = enabled,
+                onChange = { view ->
+                    groupPage.actions.onViewsChange(groupPage.actions.views.with(groupPage.place, view))
+                },
+                modifier = Modifier.padding(top = 18.dp),
+            )
+        }
         // A playlist's and Favorites' order: shown only, the playlist keeps its own.
         selection.trackSort?.let { trackSort ->
             SortPill(
@@ -818,6 +846,7 @@ private fun CollectionTrackLazyColumn(
     unavailableCount: Int = 0,
     onRemoveUnavailable: (() -> Unit)? = null,
     unavailableRemovalBusy: Boolean = false,
+    groupPage: GenreGroupPage? = null,
 ) {
     val reduceMotion = rememberReduceMotion()
     val unknownTitle = stringResource(Res.string.track_untitled)
@@ -859,10 +888,31 @@ private fun CollectionTrackLazyColumn(
                 onTrackSortChange = onTrackSortChange,
                 unavailableCount = unavailableCount,
                 onRemoveUnavailable = onRemoveUnavailable?.takeIf { !unavailableRemovalBusy },
+                groupPage = groupPage,
             )
         }
         val sections = selection.sections
-        if (sections == null) {
+        if (groupPage?.shown != null) {
+            itemsIndexed(
+                groupPage.shown,
+                key = { index, group -> "group:$index:${group.place.route}" },
+                contentType = { _, _ -> "genre-group" },
+            ) { _, group ->
+                GenrePageGroupRow(
+                    group = group,
+                    selectionMode = selectionMode,
+                    selectedTrackIds = selectedTrackIds,
+                    artworkReporter = artworkReporter,
+                    onToggleTracks = groupPage.actions.onToggleTracks,
+                    onOpen = {
+                        groupPage.actions.onOpen(
+                            group.place,
+                            ListPlace(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset),
+                        )
+                    },
+                )
+            }
+        } else if (sections == null) {
             itemsIndexed(
                 selection.tracks,
                 key = { index, track -> if (repeatedIds) "track:$index:${track.id.value}" else "track:${track.id.value}" },
@@ -905,8 +955,8 @@ private fun CollectionTrackLazyColumn(
                                 },
                                 unknownTitle = unknownTitle,
                                 unknownArtist = unknownArtist,
-                                secondaryText = if (selection.routeId.startsWith("album:")) track.durationMs?.let(::formatDuration) else null,
-                                showDuration = !selection.routeId.startsWith("album:"),
+                                secondaryText = if (selection.isAlbumPage) track.durationMs?.let(::formatDuration) else null,
+                                showDuration = !selection.isAlbumPage,
                             )
                         }
                     } else {
@@ -1003,8 +1053,8 @@ private fun CollectionTrackLazyColumn(
                                     },
                                     unknownTitle = unknownTitle,
                                     unknownArtist = unknownArtist,
-                                    secondaryText = if (selection.routeId.startsWith("album:")) track.durationMs?.let(::formatDuration) else null,
-                                    showDuration = !selection.routeId.startsWith("album:"),
+                                    secondaryText = if (selection.isAlbumPage) track.durationMs?.let(::formatDuration) else null,
+                                    showDuration = !selection.isAlbumPage,
                                 )
                             }
                         } else {
@@ -1090,8 +1140,8 @@ private fun CollectionTrackRow(
         isPlaying = currentTrackPlaying && track.id == currentTrackId,
         currentAccent = if (track.id == currentTrackId) currentAccent else null,
         onArtworkLoadStateChanged = onArtworkLoadStateChanged,
-        secondaryText = if (selection.routeId.startsWith("album:")) track.durationMs?.let(::formatDuration) else null,
-        showDuration = !selection.routeId.startsWith("album:"),
+        secondaryText = if (selection.isAlbumPage) track.durationMs?.let(::formatDuration) else null,
+        showDuration = !selection.isAlbumPage,
         onClick = {
             if (selectionMode) onToggleSelection(track) else onPlayTrack(flatIndex)
         },
