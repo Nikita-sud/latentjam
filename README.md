@@ -71,13 +71,15 @@ On a computer, there is an early alpha for macOS, Windows and Linux (last item b
   version, export your data and uninstall it first (see *Switching* below): the Play version is
   signed with a different key and can't install over it.
 - **Android APK** — from the [Releases page](https://github.com/Nikita-sud/latentjam/releases/latest),
-  download `LatentJam-vX.Y.Z-arm64.apk` (about 37 MB; fits almost any phone from the last decade).
-  Old 32-bit phones need the `armv7` APK (about 44 MB). Open it on the phone, allow installing
-  unknown apps and tap through Play Protect's warning. Requires **Android 7.0+**.
+  download `LatentJam-vX.Y.Z-arm64.apk` (about 28 MB; fits almost any phone from the last decade).
+  Old 32-bit phones need the `armv7` APK (about 25 MB). Open it on the phone, allow installing
+  unknown apps and tap through Play Protect's warning. Requires **Android 7.0+**. Version 1.0.0 is
+  signed with a new key and can't install over an APK from here up to 0.9.10: export your data and
+  uninstall that one first (see *Switching* below).
 - **[F-Droid](https://f-droid.org/packages/io.github.nikitasud.latentjam.kmp/)** builds LatentJam
   from this source on its own schedule, so it can trail the newest release here; it builds one APK
   per processor type.
-- **iPhone IPA** — not on the App Store or TestFlight. The IPA (about 42 MB) is **unsigned**: install
+- **iPhone IPA** — not on the App Store or TestFlight. The IPA (about 39 MB) is **unsigned**: install
   it with AltStore Classic, SideStore or Sideloadly, which re-sign it with your Apple ID; with a free
   Apple ID the install must be refreshed every 7 days. Requires **iOS 15.1+**. To get new versions in
   AltStore Classic or SideStore, add this source (Sources → +):
@@ -111,7 +113,8 @@ announce new versions: watch this repository for releases (Watch → Custom → 
 <details>
 <summary>Switching between F-Droid, the GitHub APKs and Google Play</summary>
 
-All three are signed with different keys and can't update each other. Export your data (Settings → Local
+All three are signed with different keys and can't update each other. Neither can a GitHub APK from
+1.0.0 on update one up to 0.9.10. Export your data (Settings → Local
 backup), uninstall, install the other one, then restore. The backup carries your playlists
 (including manual order, addition order and *Keep together in SMART*), your favourites in their order, listening history, recent
 searches, hidden tracks, the tracks and artists you told SMART not to recommend, the duplicate
@@ -197,7 +200,7 @@ it is computed on the device:
 
 | Signal | Dimensions | Where it comes from |
 |---|---:|---|
-| **Audio embedding** | 384 | S384-C MobileNetV4 on raw waveforms, with quantization-aware training and LatentJam's ONNX Runtime operator for 4-bit projections |
+| **Audio embedding** | 384 | fp_window MobileNetV4 on raw waveforms, with quantization-aware training and LatentJam's native kernel for 4-bit projections |
 | **Metadata embedding** | 384 | A 4 MB text encoder trained to reproduce MiniLM's sentence vectors (with search phrases in twenty languages), over trusted `genre; artist; original year; language` tags |
 | **Artist knowledge** | 384 | What an offline teacher wrote about the 350k MusicBrainz and Wikidata artists the name index knows (its 190k confident answers are kept, about 20 bytes each); a small adapter guesses it for the rest |
 
@@ -237,8 +240,8 @@ Until it covers enough of the library, SMART builds the queue from the trusted m
 (genre, artist, year) rather than the audio ones — a real local ranking, never a random shuffle. It
 abstains only when there is no trustworthy metadata to rank at all.
 
-**What ships.** Three ONNX graphs ship in-tree: the audio encoder runs once per track while
-indexing; the metadata encoder runs at indexing and for search queries; a small semantic head turns
+**What ships.** The app ships three ONNX graphs. The audio encoder analyzes windows of each track during
+indexing. The metadata encoder runs at indexing and for search queries. A small semantic head turns
 audio embeddings into the genre-family scores the map and the mixes use. The model bundle (graphs,
 vocabulary, the artist index and the knowledge pack) is about 20 MB on both Android and iOS. There
 is no precomputed per-track catalogue: an imported track takes exactly the same local path as
@@ -251,8 +254,8 @@ seams.
 
 | | Android | iOS |
 |---|:---:|:---:|
-| On-device ONNX inference | ORT (JNI) | ORT (native C API, Swift host) |
-| Audio decode for indexing | MediaCodec | AVAudioFile / AVAudioConverter |
+| On-device ONNX inference | lj-infer (JNI) | lj-infer (C API, Swift host) |
+| Audio decode for indexing | Desktop analysis codecs on ARM64, app decoders and MediaCodec | AVAudioFile / AVAudioConverter |
 | Library source | MediaStore | Files import · Music library |
 | Playback | Media3 (ExoPlayer) | AVAudioEngine (imported files) · MPMusicPlayerController (Music library) |
 | Tag editing (MP3 · FLAC · M4A · Ogg · Opus) | ✓ | ✓ (imported files; Music library is read-only) |
@@ -274,23 +277,29 @@ cd iosApp && pod install
 xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -sdk iphonesimulator build
 ```
 
+- [lj-infer](core/inference/README.md) is built from source with Rust 1.98.0. Install the targets for the platforms you build.
+
+  ```bash
+  rustup toolchain install 1.98.0 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+  rustup target add --toolchain 1.98.0 aarch64-apple-ios aarch64-apple-ios-sim
+  ```
+
+- Android ARM64 supports extra [analysis decoders](core/audio-dsp/desktop-codecs/README.md).
+  Use `-Platentjam.desktopCodecs=OFF` to test platform decoding. Inference stays available.
 - **JDK 17+** and the Android SDK; the first build pulls a large Kotlin/Native toolchain. Xcode's
   Gradle phase looks for the JDK on `PATH` plus `/opt/homebrew/opt/openjdk@21/bin`.
 - **16 GB of RAM**: Gradle and Kotlin/Native get 8 GiB heaps.
 - The Gradle daemon is disabled in `gradle.properties`, so every run starts cold.
-- iOS brings ONNX Runtime in through CocoaPods (`onnxruntime-c`) and reaches it from Kotlin through
-  the Swift host.
+- CocoaPods builds the local LatentJamInference and LatentJamMap pods for the iOS host.
 - A release build fails when a method of its DEX needs more than 255 registers: R8 mis-encodes such
   a method and the app would not start. It needs python3 and the SDK's `dexdump`; see
   [tools/README.md](tools/README.md).
 
-The published arm64 APK swaps in a reduced ONNX Runtime (identical results, smaller download); see
-[tools/runtime/README.md](tools/runtime/README.md). Without it the build uses the stock runtime.
-
 ## Project layout
 
 ```
-core/smart      similarity engine, SMART chain, ONNX runtimes, tokenizer, MusicBrainz index
+core/smart      similarity engine, SMART chain, tokenizer, MusicBrainz index
+core/inference  on-device inference for audio, text and semantic scores on Android and iOS
 core/library    library scanning, tag reading + crash-safe writing (FLAC/Ogg/MP4/ID3),
                 lyrics (embedded + .lrc), playlists, catalogue grouping
 core/playback   Media3 / AVAudioEngine playback, queue, equaliser
@@ -302,7 +311,7 @@ build-logic     the build's own Gradle plugin: the Kotlin/Native name check
 docs            design notes and validation records
 fastlane        store listing and per-release changelogs (read by F-Droid)
 branding        logo
-tools           one-off scripts, research harnesses and the opt-in reduced ONNX Runtime build
+tools           one-off scripts, research harnesses and release checks
 ```
 
 `androidApp` holds no Kotlin on purpose. AGP 9 won't combine `com.android.application` with the
@@ -357,10 +366,9 @@ Thank you to everyone who already supports LatentJam — see [SUPPORTERS.md](SUP
 
 LatentJam builds on:
 
-- **[ONNX Runtime](https://onnxruntime.ai/)** — on-device inference on both platforms
 - **[MobileNetV4](https://arxiv.org/abs/2404.10518)** — the audio encoder's architecture
 - **[EfficientAT](https://github.com/fschmid56/EfficientAT)** — the MN10 teacher for audio and semantic scores
-- **[PE-AV Large](https://huggingface.co/facebook/pe-av-large)** and **[CLAP2-L](https://huggingface.co/laion/clap2-large-audioxl-s1B)** — additional teachers for S384-C
+- **[PE-AV Large](https://huggingface.co/facebook/pe-av-large)** and **[CLAP2-L](https://huggingface.co/laion/clap2-large-audioxl-s1B)** — additional teachers for fp_window
 - **[MiniLM](https://arxiv.org/abs/2002.10957)** — the teacher behind the text embeddings and the knowledge pack
 - **[MusicBrainz](https://musicbrainz.org/)** and **[Wikidata](https://www.wikidata.org/)** — the CC0 artist data behind smart search and the knowledge pack
 - **[DeepSeek](https://www.deepseek.com/)** — the offline teacher whose artist descriptions the knowledge pack distills
@@ -373,7 +381,7 @@ LatentJam builds on:
 Bundled models under `androidApp/src/main/assets/ml/` (mirrored in `iosApp/iosApp/ml/`) are covered
 by permissive licences documented in [LICENSE-MODEL.txt](androidApp/src/main/assets/ml/LICENSE-MODEL.txt).
 
-The 2,994,310-byte S384-C encoder uses 4-bit projection blocks of 32 weights and INT8
+The 2,703,575-byte fp_window encoder uses 4-bit projection blocks of 32 weights and INT8
 weights for the other convolutions. Its separate FP32 head, retained from an earlier S384-C
 export, maps 384 audio features to 27 routing scores learned from open training records, MN10 targets and FMA
 genre tags. The [recording credits](androidApp/src/main/assets/ml/training-credits.tsv)
