@@ -128,7 +128,8 @@ internal class SongMatcher(private val here: SongIndex, private val away: SongIn
     }
 }
 
-private const val ABSENT = '?'
+/** No id of a song that is here begins so: those are numbers, or paths inside the app's folder, and "?.mp3" is a file name. */
+private const val ABSENT = "/?"
 
 /**
  * What a song is called in this device's state while it is not on this device. What was decided about it is kept under

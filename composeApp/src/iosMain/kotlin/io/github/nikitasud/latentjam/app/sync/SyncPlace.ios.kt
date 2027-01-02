@@ -109,6 +109,10 @@ internal class IosSyncPlace(private val files: PrivateLineFiles) : SyncPlace {
     @Volatile
     var waiting: NSFileCoordinator? = null
 
+    override fun stopWaiting() {
+        waiting?.cancel()
+    }
+
     // Its bookmark goes with it: a pass that is under way stays in its folder when another one is chosen.
     override fun folder(): SyncFolder? = kept.getOrNull(1)?.let { BookmarkedFolder(this, it) }
 

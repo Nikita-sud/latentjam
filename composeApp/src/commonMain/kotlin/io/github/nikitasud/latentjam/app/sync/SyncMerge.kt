@@ -74,8 +74,12 @@ internal fun SyncState.takeOver(other: SyncState, matcher: SongMatcher): Int {
 internal fun SyncState.settleAside(aside: Set<String>, after: Long): Boolean {
     var changed = false
     val matcher = SongMatcher(SongIndex(songs.asSequence().map { it.key to it.value }))
+    val present = HashMap<String, LinkedHashMap<ListMark, MutableList<RowKey>>>()
+    for (list in lists.values) for ((key, mark) in list.rows) {
+        if (mark.present && key.song in aside) present.getOrPut(key.song, ::LinkedHashMap).getOrPut(list, ::ArrayList) += key
+    }
     for (song in aside) {
-        val inLists = lists.values.filter { list -> list.rows.any { it.key.song == song && it.value.present } }
+        val inLists = present[song].orEmpty()
         val heart = hearts[song]?.takeIf { it.on }
         if (heart == null && inLists.isEmpty()) continue
         val shown = matcher.every(songs[song] ?: continue).filterNot(aside::contains)
@@ -87,8 +91,9 @@ internal fun SyncState.settleAside(aside: Set<String>, after: Long): Boolean {
                 changed = true
             }
         }
-        for (list in inLists) {
-            for ((key, mark) in list.rows.filter { it.key.song == song && it.value.present }) {
+        for ((list, keys) in inLists) {
+            for (key in keys) {
+                val mark = list.rows.getValue(key)
                 val marks = shown.mapNotNull { list.rows[RowKey(it, key.occurrence)] }
                 val off = marks.filter { !it.present }.maxOfOrNull { it.stamp }
                 if (off != null && off > maxOf(after, mark.stamp) && marks.none { it.present }) {
@@ -131,8 +136,8 @@ private fun SyncState.fitting(facts: SongFacts, matcher: SongMatcher, marked: (S
 
 /**
  * Two devices that each had a "Gym" before they met have one afterwards. Only where neither knows the other's: two
- * playlists of one name that one device holds are two on purpose. And only living ones, or an old deletion would take
- * the newcomer's playlist with it. Returns those of [other]'s that were joined just now.
+ * playlists of one name that one device holds are two on purpose. And only ones never deleted, or an old deletion would
+ * take the newcomer's playlist with it, also one that is outlived by a song its deleter had not seen. Returns those of [other]'s that were joined just now.
  */
 private fun SyncState.joinTwins(other: SyncState): Set<String> {
     val theirs = other.lists.keys.mapTo(HashSet()) { shared(it) }
@@ -140,10 +145,10 @@ private fun SyncState.joinTwins(other: SyncState): Set<String> {
     val met = HashSet<String>()
     for (uid in other.lists.keys.sorted()) {
         val list = other.lists.getValue(uid)
-        if (shared(uid) != uid || uid in lists || !list.alive) continue
+        if (shared(uid) != uid || uid in lists || list.deleted) continue
         val name = songName(list.name) ?: continue
         val twin = lists.entries
-            .filter { it.key !in theirs && it.key !in joined && it.value.alive && songName(it.value.name) == name }
+            .filter { it.key !in theirs && it.key !in joined && !it.value.deleted && songName(it.value.name) == name }
             .minByOrNull { it.key }?.key ?: continue
         join(uid, twin)
         joined += shared(uid)
@@ -184,7 +189,7 @@ internal fun SyncState.playlistsFor(current: List<Playlist>): List<Playlist> {
     val arriving = ArrayList<Playlist>()
     for (uid in lists.keys.sorted()) {
         val list = lists.getValue(uid)
-        if (list.alive && (list.localId == null || list.localId !in ids)) {
+        if (list.aliveHere && (list.localId == null || list.localId !in ids)) {
             var id = list.localId ?: uid
             while (id in ids) id += "-s"
             ids += id
@@ -197,7 +202,7 @@ internal fun SyncState.playlistsFor(current: List<Playlist>): List<Playlist> {
         val list = byLocalId[playlist.id]
         when {
             list == null -> playlist.takeIf { it.id !in retired }
-            !list.alive -> null
+            !list.aliveHere -> null
             else -> filled(playlist, list)
         }
     }

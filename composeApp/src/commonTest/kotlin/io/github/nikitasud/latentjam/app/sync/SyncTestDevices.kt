@@ -180,8 +180,7 @@ internal class TestDevice(val name: String, private val clock: TestClock, privat
     }
 
     /** Brings a song's file onto this device; its id here is a new one. */
-    fun add(title: String, durationMs: Long = 200_000, artist: String? = "Artist", album: String? = "Album"): String {
-        val id = "$name-${nextId++}"
+    fun add(title: String, durationMs: Long = 200_000, artist: String? = "Artist", album: String? = "Album", id: String = "$name-${nextId++}"): String {
         songs[id] = TrackDescriptor(id = TrackId(id), title = title, artist = artist, album = album, durationMs = durationMs)
         return id
     }

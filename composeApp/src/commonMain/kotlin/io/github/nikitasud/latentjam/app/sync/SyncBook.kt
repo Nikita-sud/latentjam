@@ -35,6 +35,9 @@ internal class SyncBook {
     /** A restore that replaces the stores has begun, and what it left out is not known to be its doing yet. */
     var replacing: Boolean = false
 
+    /** Sync was switched on again, and the edits made while it was off are not in the state yet. */
+    var resuming: Boolean = false
+
     /**
      * @property absent songs of the file that are not on this device: read again once [library] is another one.
      * @property writtenAtMs when its device wrote it.
@@ -53,6 +56,7 @@ internal class SyncBook {
         add(listOf("C", counter, clearedAtMs, historyPublishedAtMs, stateCounter).joinToString("\t"))
         writing.forEach { add("W\t$it") }
         if (replacing) add("R")
+        if (resuming) add("O")
         written.forEach { (name, content) -> add("F\t$name\t$content") }
         months.forEach { (month, mark) -> add("M\t$month\t$mark") }
         taken.forEach { (name, it) ->
@@ -75,6 +79,7 @@ internal class SyncBook {
                     }
                     "W" -> f.getOrNull(1)?.let(writing::add)
                     "R" -> replacing = true
+                    "O" -> resuming = true
                     "F" -> if (f.size >= 3) written[f[1]] = f[2]
                     "M" -> if (f.size >= 3) f[2].toLongOrNull()?.let { months[f[1]] = it }
                     "T" -> if (f.size >= 9) {

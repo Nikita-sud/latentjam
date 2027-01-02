@@ -37,6 +37,38 @@ class FolderSyncTest {
         }
     }
 
+    /** On iPhone a song's id is its path, and "?" is a letter of a file name like any other. */
+    @Test
+    fun aSongWhosePathBeginsWithAQuestionMarkIsNoAbsentSong() = runTest {
+        val a = device("phone", 1, "B")
+        val b = device("tablet", 2, "B")
+        a.add("Q", id = "?/01 changes.mp3")
+        b.add("Q")
+        a.newList("Gym", "Q", "B")
+        b.heart("Q")
+        settle(a, b)
+        clock.next()
+        settle(a, b)
+        for (device in listOf(a, b)) {
+            assertEquals(listOf("Q", "B"), device.lists()["Gym"])
+            assertEquals(listOf("Q"), device.hearts())
+        }
+    }
+
+    @Test
+    fun songsRenamedOneAfterAnotherKeepTheirHeartsAndRows() {
+        fun mark(stamp: Long) = RowMark(present = true, stamp = stamp, place = "p$stamp", placeStamp = stamp)
+        val state = SyncState("1")
+        val list = ListMark(1, "Gym", 1)
+        for ((n, id) in listOf("a", "b", "d").withIndex()) list.rows[RowKey(id, 1)] = mark(n + 1L)
+        state.lists["l"] = list
+        state.hearts["a"] = HeartMark(true, 5)
+        state.rename(listOf("a" to "b", "b" to "c", "d" to "e", "e" to "f", "x" to "y", "f" to "f"))
+        assertEquals(setOf(RowKey("c", 1), RowKey("f", 1)), list.rows.keys)
+        assertEquals(3, list.rows.getValue(RowKey("f", 1)).stamp)
+        assertEquals(mapOf("c" to HeartMark(true, 5)), state.hearts.toMap())
+    }
+
     @Test
     fun aSecondPassWritesNothing() = runTest {
         val a = device("phone", 1, "X", "Y")
@@ -1126,5 +1158,274 @@ class FolderSyncTest {
         b.sync.pass()
         assertEquals(setOf("X", "Y"), b.hearts().toSet())
         assertTrue(b.times.all().isEmpty())
+    }
+
+    @Test
+    fun aRestoredBackupOfTheOtherDeviceDoublesNoPlaylist() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.newList("Gym", "X")
+        b.newList("Gym", "Y")
+        a.sync.pass()
+        b.sync.pass()
+        carry(a, b)
+        settle(a, b)
+        val backups = listOf(a to b, b to a).map { (to, from) ->
+            to to from.playlists.all().map { list -> list.copy(trackIds = list.trackIds.map { to.id(from.titleOf(it)) }, addedTrackIds = emptyList()) }
+        }
+        for ((device, lists) in backups) {
+            clock.next()
+            device.lock.withLock { device.sync.replacingLocked() }
+            device.playlists.replaceAll(lists)
+            device.sync.replacedLocked()
+            settle(a, b)
+            for (each in listOf(a, b)) {
+                assertEquals(listOf("Gym"), each.playlists.all().map { it.name })
+                assertEquals(setOf("X", "Y"), each.lists().getValue("Gym").toSet())
+            }
+        }
+    }
+
+    @Test
+    fun whatWasTakenOutWhileSyncWasOffStaysOutAfterAReplacingRestore() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.heart("X")
+        a.newList("Gym", "X")
+        a.newList("Run", "Y")
+        settle(a, b)
+        a.on = false
+        clock.next()
+        a.heart("X")
+        a.delete("Gym")
+        a.lock.withLock { a.sync.replacingLocked() }
+        a.favorites.replace(emptyList())
+        a.playlists.replaceAll(emptyList())
+        a.sync.replacedLocked()
+        clock.next()
+        a.on = true
+        a.sync.started()
+        settle(a, b)
+        for (device in listOf(a, b)) {
+            assertEquals(mapOf("Run" to listOf("Y")), device.lists())
+            assertEquals(emptyList(), device.hearts())
+        }
+    }
+
+    @Test
+    fun aDeletedPlaylistDoesNotComeBackEmpty() = runTest {
+        val a = device("phone", 1, "U")
+        val b = device("tablet", 2, "U", "V")
+        a.newList("Gym", "U")
+        settle(a, b)
+        b.addTo("Gym", "V")
+        clock.next()
+        a.delete("Gym")
+        settle(a, b)
+        assertEquals(emptyMap(), a.lists())
+        assertEquals(mapOf("Gym" to listOf("V")), b.lists())
+        // It is not taken for deleted once more, and is there as soon as it has something to show.
+        clock.next()
+        a.sync.noteEdits()
+        a.start()
+        settle(a, b)
+        assertEquals(mapOf("Gym" to listOf("V")), b.lists())
+        a.add("V")
+        settle(a, b)
+        assertEquals(mapOf("Gym" to listOf("V")), a.lists())
+    }
+
+    @Test
+    fun aPlaylistThatOutlivedItsDeletionCanBeEmptied() = runTest {
+        for (noted in listOf(true, false)) {
+            val a = device("phone", 1, "U", "V")
+            val b = device("tablet", 2, "U", "V")
+            a.newList("Gym", "U")
+            settle(a, b)
+            b.addTo("Gym", "V")
+            clock.next()
+            a.delete("Gym")
+            settle(a, b)
+            clock.next()
+            if (noted) {
+                a.removeFrom("Gym", "V")
+            } else {
+                a.playlists.removeTrack(a.list("Gym").id, TrackId(a.id("V")))
+            }
+            settle(a, b)
+            assertEquals(mapOf("Gym" to emptyList()), a.lists())
+            assertEquals(mapOf("Gym" to emptyList()), b.lists())
+        }
+    }
+
+    @Test
+    fun aFolderThatCannotBeWrittenStillGivesTheOtherDevicesListens() = runTest {
+        val a = device("phone", 1, "X")
+        val b = device("tablet", 2, "X")
+        b.listen("X", clock.next())
+        settle(b)
+        copyOwn(b, a)
+        a.heart("X")
+        a.folder.cutNextWriteAfter = 0
+        a.sync.pass()
+        assertEquals(1, a.listens().size)
+        assertEquals(SyncProblem.FAILED, a.sync.status.value.problem)
+        settle(a, b)
+        assertEquals(listOf("X"), b.hearts())
+        assertEquals(1, a.listens().size)
+    }
+
+    @Test
+    fun aDeletedPlaylistOfTheSameNameTakesNoOwnOneWithIt() = runTest {
+        for (joinsLate in listOf(true, false)) {
+            val a = device("phone", 1, "U", "W")
+            val b = device("tablet", 2, "U", "V", "W")
+            val c = device("player", 3, "U", "W")
+            if (!joinsLate) settle(c)
+            a.newList("Gym", "U")
+            settle(a, b)
+            b.addTo("Gym", "V")
+            clock.next()
+            a.delete("Gym")
+            settle(a, b)
+            clock.next()
+            c.playlists.update { listOf(io.github.nikitasud.latentjam.library.Playlist("own-gym", "Gym", emptyList(), createdAtMs = clock.now)) + it }
+            if (!joinsLate) c.sync.noteEdits()
+            carry(a, b, c)
+            settle(a, b, c)
+            assertEquals(listOf("own-gym"), c.playlists.all().map { it.id })
+            assertEquals(emptyList(), c.lists().getValue("Gym"))
+        }
+    }
+
+    @Test
+    fun aSongGoneWithItsFileDoesNotReviveADeletedPlaylist() = runTest {
+        for (noted in listOf(true, false)) {
+            val a = device("phone", 1, "U", "V")
+            val b = device("tablet", 2, "U")
+            a.newList("Gym", "U")
+            settle(a, b)
+            a.addTo("Gym", "V")
+            clock.next()
+            b.delete("Gym")
+            settle(a, b)
+            assertEquals(mapOf("Gym" to listOf("V")), a.lists())
+            assertEquals(emptyMap(), b.lists())
+            clock.next()
+            val song = a.id("V")
+            a.removeFile(song)
+            a.playlists.removeTrack(a.list("Gym").id, TrackId(song))
+            if (noted) {
+                a.sync.noteEdits()
+                a.sync.noteEdits()
+                a.start()
+            }
+            settle(a, b)
+            assertEquals(emptyMap(), a.lists())
+            assertEquals(emptyMap(), b.lists())
+        }
+    }
+
+    @Test
+    fun whatWasAddedWhileSyncWasOffIsGoneWithAReplacingRestore() = runTest {
+        val a = device("phone", 1, "X", "Y")
+        val b = device("tablet", 2, "X", "Y")
+        a.newList("Gym", "X")
+        settle(a, b)
+        a.on = false
+        clock.next()
+        a.heart("Y")
+        a.newList("Run", "Y")
+        a.addTo("Gym", "Y")
+        a.lock.withLock { a.sync.replacingLocked() }
+        a.favorites.replace(emptyList())
+        a.playlists.replaceAll(emptyList())
+        a.sync.replacedLocked()
+        clock.next()
+        a.on = true
+        a.sync.started()
+        settle(a, b)
+        for (device in listOf(a, b)) {
+            assertEquals(mapOf("Gym" to listOf("X")), device.lists())
+            assertEquals(emptyList(), device.hearts())
+        }
+    }
+
+    @Test
+    fun whatTheListenerWaitsForDoesNotWaitForAFolderThatDoesNotAnswer() = runTest {
+        val a = device("phone", 1, "X")
+        val silent = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var passes = 0
+        val place = object : SyncPlace {
+            override val chosen = kotlinx.coroutines.flow.MutableStateFlow<String?>("Music")
+            override val deviceName = "phone"
+            override fun folder() = a.folder
+            override suspend fun forget() = Unit
+            override suspend fun keepingAwake(work: suspend () -> Unit) {
+                // The first pass holds the lock until the folder answers.
+                if (passes++ == 0) a.lock.withLock { silent.await() } else work()
+            }
+        }
+        val host = FolderSyncHost(backgroundScope, place, a.sync, a.favorites, a.playlists) { clock.now }
+        host.pass()
+        testScheduler.runCurrent()
+        assertEquals(true, a.lock.isLocked)
+        var done = false
+        host.first { a.lock.withLock { done = true } }
+        assertEquals(true, done)
+        // The pass that gave way is made again.
+        testScheduler.runCurrent()
+        assertEquals(2, passes)
+    }
+
+    @Test
+    fun aPassThatEndsHalfWayIsNoUndoOfADeletion() = runTest {
+        for (writes in 0..6) {
+            val a = device("phone", 1, "U", "V")
+            val b = device("tablet", 2, "U", "V")
+            val c = device("player", 3, "V")
+            settle(c)
+            a.newList("Gym", "U")
+            settle(a, b)
+            b.addTo("Gym", "V")
+            clock.next()
+            a.delete("Gym")
+            settle(a, b)
+            carry(a, b, c)
+            clock.next()
+            c.dieAtWrite = writes
+            runCatching { c.sync.pass() }
+            c.dieAtWrite = null
+            c.start()
+            clock.next()
+            settle(a, b, c)
+            for (device in listOf(a, b, c)) assertEquals(mapOf("Gym" to listOf("V")), device.lists(), "after $writes writes")
+        }
+    }
+
+    @Test
+    fun editsMadeWhileSyncWasOffStayOldAfterADeath() = runTest {
+        for (writes in 0..4) {
+            val a = device("phone", 1, "X")
+            val b = device("tablet", 2, "X")
+            a.heart("X")
+            settle(a, b)
+            a.on = false
+            a.heart("X")
+            clock.next(1_000_000)
+            b.heart("X")
+            clock.next()
+            b.heart("X")
+            clock.next(1_000_000)
+            a.on = true
+            a.sync.started()
+            a.dieAtWrite = writes
+            runCatching { a.sync.pass() }
+            a.dieAtWrite = null
+            a.start()
+            settle(a, b)
+            assertEquals(listOf("X"), a.hearts(), "after $writes writes")
+            assertEquals(listOf("X"), b.hearts(), "after $writes writes")
+        }
     }
 }

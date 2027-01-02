@@ -43,6 +43,9 @@ internal class ListMark(
     /** A deleted playlist with a row its deleter had not seen is still there, with those rows. */
     val alive: Boolean get() = !deleted || rows.values.any { it.present }
 
+    /** [alive], and not deleted with only songs left that this device does not have: here it would stand empty. */
+    val aliveHere: Boolean get() = !deleted || rows.any { (key, mark) -> mark.present && !isAbsentId(key.song) }
+
     fun take(other: ListMark, placeOf: (String) -> String = { it }) {
         createdAtMs = minOf(createdAtMs, other.createdAtMs)
         if (other.nameStamp > nameStamp || (other.nameStamp == nameStamp && other.name > name)) {
@@ -152,20 +155,30 @@ internal class SyncState(var deviceId: String) {
         .map { it.key }
 
     /**
-     * The song [from] is [to] now: a copy merged into another, or a file the system numbered anew. Its heart and rows
-     * go with it and stay as old as they were; where both had one, present wins.
+     * The first song of each pair is the second now: a copy merged into another, or a file the system numbered anew.
+     * Its heart and rows go with it and stay as old as they were; where both had one, present wins.
      */
-    fun rename(from: String, to: String) {
+    fun rename(pairs: List<Pair<String, String>>) {
+        val moving = pairs.mapTo(HashSet()) { it.first }
+        // Which rows a moving song has, kept up as they move: a later pair may take a song on that an earlier one brought.
+        val rows = lists.values.map { list ->
+            list to list.rows.keys.filter { it.song in moving }.groupByTo(HashMap()) { it.song }
+        }.filter { (_, songs) -> songs.isNotEmpty() }
+        for ((from, to) in pairs) rename(from, to, rows)
+    }
+
+    private fun rename(from: String, to: String, rows: List<Pair<ListMark, HashMap<String, MutableList<RowKey>>>>) {
         // Two files of this device were two decisions; what was only heard of a song is one more word about it.
         val absent = isAbsentId(from)
         if (from == to) return
         // [from] keeps its description while listens may still bear it: should their move fail, it is found again by it.
         songs[from]?.let { if (to !in songs) songs[to] = it }
         hearts.remove(from)?.let { mark -> hearts[to] = hearts[to]?.let { if (absent) it.with(mark) else presentHeart(it, mark) } ?: mark }
-        for (list in lists.values) {
-            for (key in list.rows.keys.filter { it.song == from }) {
+        for ((list, songs) in rows) {
+            for (key in songs.remove(from).orEmpty()) {
                 val mark = list.rows.remove(key) ?: continue
                 val target = RowKey(to, key.occurrence)
+                songs.getOrPut(to, ::ArrayList).let { if (target !in it) it += target }
                 list.rows[target] = list.rows[target]?.let { if (absent) it.with(mark) else presentRow(it, mark) } ?: mark
             }
         }

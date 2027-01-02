@@ -93,5 +93,7 @@ Songs are told by their names, so devices whose tags differ see different songs:
   merged songs in it.
 - After a title, artist or album was changed on one device only, taking that song out of the favourites or a playlist there
   does not reach the others.
+- A playlist deleted here while another device gave one of its songs a new name stays on that device with that song. Here
+  it is not shown, for it would stand empty, until it is deleted there or the song arrives.
 - Devices that exchange files after a name was corrected on one of them and before it is on the other can go on counting a
   favourite or playlist song of the old name as not on the device. Nothing is lost by it.

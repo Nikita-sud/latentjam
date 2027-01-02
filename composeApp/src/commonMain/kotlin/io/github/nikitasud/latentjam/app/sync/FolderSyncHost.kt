@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import org.koin.core.module.Module
 
@@ -35,6 +36,9 @@ internal interface SyncPlace {
 
     /** Switches sync off and gives the folder back to the system. */
     suspend fun forget()
+
+    /** Gives up a file the system waits for just now, in whatever pass that is. */
+    fun stopWaiting() = Unit
 
     /** Runs [work] so that leaving the app does not stop it at once, as far as the system allows. */
     suspend fun keepingAwake(work: suspend () -> Unit)
@@ -59,8 +63,8 @@ internal class FolderSyncHost(
     private val playlists: Playlists,
     private val now: () -> Long,
 ) {
-    private var publishing: Job? = null
-    private var passing: Job? = null
+    private val publishing = MutableStateFlow<Job?>(null)
+    private val passing = MutableStateFlow<Job?>(null)
     private var historyAtMs = 0L
 
     @OptIn(FlowPreview::class)
@@ -78,7 +82,7 @@ internal class FolderSyncHost(
     fun chosen() {
         scope.launch {
             // One that is under way is in the folder that was chosen before.
-            passing?.cancelAndJoin()
+            passing.value?.cancelAndJoin()
             sync.started()
             pass()
         }
@@ -86,8 +90,39 @@ internal class FolderSyncHost(
 
     /** Takes over and writes. One at a time; a second request while one runs asks for nothing more. */
     fun pass() {
-        if (place.chosen.value == null || passing?.isActive == true) return
-        passing = scope.launch { place.keepingAwake { sync.pass() } }
+        if (place.chosen.value != null) passing.launchOne { place.keepingAwake { sync.pass() } }
+    }
+
+    /** Asked for from several threads: [work] begins only where none is under way. */
+    private fun MutableStateFlow<Job?>.launchOne(work: suspend () -> Unit) {
+        val last = value
+        if (last?.isCompleted == false) return
+        val next = scope.launch(start = CoroutineStart.LAZY) { work() }
+        if (compareAndSet(last, next)) next.start() else next.cancel()
+    }
+
+    /** Clears the history by [clear]. Its files in the folder go afterwards: the listener does not wait for the folder. */
+    suspend fun clearingHistory(clear: suspend () -> Unit) {
+        first { sync.clearingHistory(clear) }
+        if (place.chosen.value != null) scope.launch { place.keepingAwake { sync.publish(withHistory = true) } }
+    }
+
+    /**
+     * Runs [work] of the listener's that needs [FolderSync.lock], without waiting for a pass that holds it: a folder whose
+     * app does not answer can keep one for minutes. A pass that was stopped is made again afterwards.
+     */
+    suspend fun <T> first(work: suspend () -> T): T {
+        val stopped = if (sync.lock.isLocked) listOfNotNull(passing.value, publishing.value).filter { !it.isCompleted } else emptyList()
+        stopped.forEach { it.cancel() }
+        if (sync.lock.isLocked) place.stopWaiting()
+        try {
+            return work()
+        } finally {
+            if (stopped.isNotEmpty()) scope.launch {
+                stopped.joinAll()
+                pass()
+            }
+        }
     }
 
     /** A listen was recorded. The log is written into the folder now and then only: it is the larger part. */
@@ -97,8 +132,7 @@ internal class FolderSyncHost(
     }
 
     private fun publishSoon() {
-        if (publishing?.isActive == true) return
-        publishing = scope.launch {
+        publishing.launchOne {
             delay(PUBLISH_AFTER_MS)
             val withHistory = now() - historyAtMs !in 0 until HISTORY_EVERY_MS
             if (withHistory) historyAtMs = now()
@@ -122,8 +156,8 @@ internal class FolderSyncHost(
 
     /** False when the device's files were to be removed from the folder and could not be; sync is then still on. */
     suspend fun switchOff(removeFiles: Boolean): Boolean {
-        publishing?.cancel()
-        passing?.cancel()
+        publishing.value?.cancel()
+        passing.value?.cancel()
         // The last edits get their time before the watch ends.
         sync.noteEdits()
         return sync.leave(removeFiles) { place.forget() }

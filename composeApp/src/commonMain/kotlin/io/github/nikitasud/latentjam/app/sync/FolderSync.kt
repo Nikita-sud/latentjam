@@ -96,8 +96,11 @@ internal class FolderSync(
     private var state: SyncState? = null
     private var book: SyncBook = SyncBook()
 
-    /** Edits made while sync was off are as old as the last look at the stores, for they may be older than others'. */
-    private var resuming = false
+    /**
+     * The edits made while sync was off, which are as old as the last look at the stores, for they may be older than
+     * others', are in the state now, though perhaps not in its file yet. See [SyncBook.resuming].
+     */
+    private var resumed = false
 
     /** The state was just read from its file, and what it says of its last writing may not be so. */
     private var justLoaded = false
@@ -118,9 +121,9 @@ internal class FolderSync(
 
     /** Sync was switched on (again), perhaps in another folder, where an older history of this device may lie. */
     suspend fun started(): Unit = lock.withLock {
-        resuming = true
         guarded {
             loaded()
+            book.resuming = true
             book.months.clear()
             book.written.keys.removeAll { SyncNames.deviceAndMonth(it) != null }
             saveBook()
@@ -147,7 +150,7 @@ internal class FolderSync(
     suspend fun renamedLocked(pairs: List<Pair<TrackId, TrackId>>): Unit = guarded {
         val state = loaded()
         if (state.first) return@guarded
-        for ((from, to) in pairs) rename(state, from.value, to.value)
+        rename(state, pairs.map { (from, to) -> from.value to to.value })
         save(state)
     }
 
@@ -158,6 +161,17 @@ internal class FolderSync(
      */
     suspend fun replacingLocked() {
         if (loaded().first) return
+        // While sync is off nobody noted what the listener took out; after the restore it could not be told any more.
+        // What was added meanwhile is not noted: nobody else knows of it, and the restore leaves it out.
+        if (folder() == null) guarded {
+            val state = loaded()
+            val view = view()
+            describeNew(state, view)
+            book.resuming = true
+            takeEdits(state, view.withoutAdditionsTo(state.before ?: state.storeView()))
+            save(state)
+        }
+        loaded()
         book.replacing = true
         try {
             saveBook()
@@ -183,7 +197,7 @@ internal class FolderSync(
 
     /**
      * Clears the history by [clear] so that it stays cleared here: what was heard before this moment is not taken from
-     * the other devices' files again. They keep theirs.
+     * the other devices' files again. They keep theirs. This device's files follow with the next [publish] or [pass].
      */
     suspend fun clearingHistory(clear: suspend () -> Unit): Unit = lock.withLock {
         guarded {
@@ -193,11 +207,6 @@ internal class FolderSync(
             saveBook()
         }
         clear()
-        val folder = folder() ?: return@withLock
-        guarded {
-            val state = loaded()
-            if (!state.first) publishHistory(state, folder, folder.files())
-        }
     }
 
     /** Writes what changed here into the folder. Nothing is taken over, so no list changes under the listener's hand. */
@@ -237,7 +246,14 @@ internal class FolderSync(
             val found = readStates(state, folder, present, libraryMark)
             val moved = takeOver(state, here, index, found)
             // Before the listens, which may be many: hearts and playlists reach the others whatever becomes of those.
-            val published = publishState(state, folder, present)
+            // A folder that can be read and not written still has their listens.
+            var notWritten: SyncFolderException? = null
+            val published = try {
+                publishState(state, folder, present)
+            } catch (problem: SyncFolderException) {
+                notWritten = problem
+                false
+            }
             var heard = Listens(waiting = false, unreadable = 0)
             var changed = false
             try {
@@ -255,6 +271,7 @@ internal class FolderSync(
                 describe(state, view(), here)
                 save(state)
             }
+            notWritten?.let { throw it }
             if (published) publishHistory(state, folder, present)
             mutableStatus.value = mutableStatus.value.copy(
                 lastPassMs = now(), unreadable = found.unreadable + heard.unreadable + if (published) 0 else 1, listensWaiting = heard.waiting,
@@ -293,6 +310,7 @@ internal class FolderSync(
         book = SyncBook.of(files.read(BOOK))
         justLoaded = true
         replacementNoted = false
+        resumed = false
         savedHash = ""
         nameless.clear()
         val lines = files.read(STATE)
@@ -301,6 +319,8 @@ internal class FolderSync(
             val reader = SyncFormat.Reader(SyncFormat.keptReader(read))
             lines.forEach(reader::accept)
             reader.end()
+            // The first 1.0.0 test builds called an absent song "?..." without the slash.
+            read.rename(read.songs.keys.filter(OLD_ABSENT::matches).map { it to "/$it" })
             true
         } catch (_: SyncFormatException) {
             false
@@ -316,6 +336,11 @@ internal class FolderSync(
             book.replacing = false
             saveBook()
             replacementNoted = false
+        }
+        if (resumed) {
+            book.resuming = false
+            saveBook()
+            resumed = false
         }
         // Not before: a comparison that was not kept is made once more, by the same rules.
         if (!justLoaded) compared = true
@@ -374,6 +399,7 @@ internal class FolderSync(
     private suspend fun view(): StoreView = StoreView(favorites.all().map { it.value }, playlists.all())
 
     private suspend fun takeEdits(state: SyncState, view: StoreView) {
+        val resuming = book.resuming && !resumed
         val at = when {
             resuming && !state.first -> state.comparedAtMs + 1
             // When something was hearted or put into a playlist is kept only while the history is. The order is enough.
@@ -392,15 +418,18 @@ internal class FolderSync(
         if (!wasFirst && !resuming && state.removedSince(from) && state.settleAside(library.outOfSight().aside, after = from)) {
             state.before = state.before ?: known
         }
-        resuming = false
+        resumed = book.resuming
         justLoaded = false
         replacementNoted = book.replacing
     }
 
-    private fun rename(state: SyncState, from: String, to: String) {
-        state.rename(from, to)
+    private fun rename(state: SyncState, pairs: List<Pair<String, String>>) {
+        state.rename(pairs)
+        // Where a song ends up after all the pairs, one after the other.
+        val last = HashMap<String, String>()
+        for ((from, to) in pairs.asReversed()) last[from] = last[to] ?: to
         state.before = state.before?.let { before ->
-            fun renamed(ids: List<String>) = ids.map { if (it == from) to else it }
+            fun renamed(ids: List<String>) = ids.map { last[it] ?: it }
             StoreView(renamed(before.hearts).distinct(), before.playlists.map { it.copy(trackIds = renamed(it.trackIds)) })
         }
     }
@@ -550,13 +579,15 @@ internal class FolderSync(
         val gone = library.missing(away.keys.filterNotTo(HashSet(), ::isAbsentId))
         val matcher = SongMatcher(index)
         val result = HashMap<String, String>()
+        val pairs = ArrayList<Pair<String, String>>()
         for ((id, facts) in away) {
             if (!isAbsentId(id) && id !in gone) continue
             // Nothing moves onto a song the listener put out of sight.
             val back = matcher.matches(facts).firstOrNull(matcher::isShown) ?: continue
-            state.rename(id, back)
+            pairs += id to back
             if (!isAbsentId(id)) result[id] = back
         }
+        state.rename(pairs)
         return result
     }
 
@@ -819,6 +850,7 @@ internal class FolderSync(
     companion object {
         const val STATE: String = "sync_state.txt"
         const val BOOK: String = "sync_book.txt"
+        private val OLD_ABSENT = Regex("\\?[0-9a-f]{16}")
         private const val MAX_TRIES = 5
         private const val MAX_DEVICES = 32
         private const val MAX_FILE_BYTES = 256L * 1024 * 1024

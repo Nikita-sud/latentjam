@@ -50,8 +50,24 @@ internal suspend fun SyncState.takeEdits(
     edits.playlists(base, store)
     first = false
     // Decisions of other devices may still wait to be written into the stores: the next edits are counted from here.
-    if (before != null || wasFirst || !counted) before = store
+    // So they are where the store still has a playlist that is not to be shown here any more: taken out of the view and
+    // found in the store, it would look like the undo of its deletion.
+    val leaving = lists.values.any { !it.aliveHere && it.localId in store.playlistById }
+    if (before != null || wasFirst || !counted || leaving) before = store
     comparedAtMs = maxOf(comparedAtMs, nowMs)
+}
+
+/** This view of the stores without what [base] does not have: only what was taken out since then differs from it. */
+internal fun StoreView.withoutAdditionsTo(base: StoreView): StoreView {
+    val here = hearts.toHashSet()
+    return StoreView(
+        hearts = base.hearts.filter(here::contains),
+        playlists = base.playlists.mapNotNull { was ->
+            val left = (playlistById[was.id] ?: return@mapNotNull null).trackIds.groupingBy { it }.eachCount().toMutableMap()
+            val rows = was.trackIds.filter { song -> (left[song] ?: 0).let { count -> (count > 0).also { if (it) left[song] = count - 1 } } }
+            was.copy(trackIds = rows, addedTrackIds = emptyList())
+        },
+    )
 }
 
 /** The stores as this state wants them, as far as edits are concerned. */
@@ -59,7 +75,7 @@ internal fun SyncState.storeView(): StoreView = StoreView(
     hearts = hearts.filter { it.value.on && !isAbsentId(it.key) }.keys.toList(),
     playlists = lists.values.mapNotNull { list ->
         val id = list.localId ?: return@mapNotNull null
-        if (!list.alive) return@mapNotNull null
+        if (!list.aliveHere) return@mapNotNull null
         Playlist(id = id, name = list.name, trackIds = rowsOf(list).map { it.song }.filterNot(::isAbsentId), includeInSmart = list.smart)
     },
 )
@@ -121,7 +137,11 @@ private class Edits(
         val unknown = store.playlists.filter { it.id !in byLocalId }
         val byName = HashSet<String>()
         for (playlist in unknown) {
-            val list = state.lists[state.shared(playlist.id)]?.takeIf { it.localId == null } ?: continue
+            // One that goes by another id here which is not in the store any more, and by this one in a restored backup of
+            // the device it came from, is the same playlist.
+            val list = state.lists[state.shared(playlist.id)]
+                ?.takeIf { it.localId == null || (it.localId !in store.playlistById && playlist.id !in base.playlistById) }
+                ?: continue
             list.localId = playlist.id
             byLocalId[playlist.id] = list
         }
@@ -131,7 +151,7 @@ private class Edits(
             if (playlist.id in state.retired && base.playlistById[playlist.id]?.sameAs(playlist) == true) continue
             state.retired -= playlist.id
             val twin = if (!first) null else state.lists.entries
-                .filter { it.value.localId == null && it.value.alive && songName(it.value.name) == songName(playlist.name) }
+                .filter { it.value.localId == null && !it.value.deleted && songName(it.value.name) == songName(playlist.name) }
                 .minByOrNull { it.key }?.value
             val list = twin ?: ListMark(playlist.createdAtMs, playlist.name, tick(), playlist.includeInSmart, tick()).also {
                 var uid = playlist.id
@@ -146,7 +166,8 @@ private class Edits(
             val list = byLocalId[playlist.id] ?: continue
             val was = base.playlistById[playlist.id]
             var restored: Set<RowKey> = emptySet()
-            if (was == null && list.deleted) {
+            // Unless sync itself has just put it there, in a pass that did not come to its end.
+            if (was == null && list.deleted && (certain || !isAsWritten(playlist, list))) {
                 // Undo of a deletion.
                 // The songs that went with it, at the same moment, come back with it to their places, also those that
                 // are not on this device.
@@ -173,13 +194,22 @@ private class Edits(
                 list.smart = playlist.includeInSmart
                 list.smartStamp = tick()
             }
+            if (was != null && list.deleted && list.aliveHere && rowsEdited(was.trackIds, playlist.trackIds) &&
+                playlist.trackIds != state.rowsOf(list).map { it.song }.filterNot(::isAbsentId)
+            ) {
+                // The listener goes on with a playlist that outlived its deletion: it is no deleted one from here on, and
+                // without its last song it is an empty one.
+                list.deleted = false
+                list.deletedStamp = tick()
+            }
             rows(list, was?.trackIds.orEmpty(), playlist, ownRowsStay = playlist.id in byName, restored)
         }
         for (was in base.playlists) {
             if (was.id in store.playlistById) continue
             val entry = state.lists.entries.firstOrNull { it.value.localId == was.id } ?: continue
             val list = entry.value
-            if (!list.alive) continue
+            // One that is not shown here any more was taken out of the store by sync, unless it cannot have been yet.
+            if (!list.aliveHere && !(certain && list.alive)) continue
             if (!countRemovals) continue
             // With its songs that are not on this device: the listener deleted the playlist, not the part of it seen here.
             val had = was.trackIds.toHashSet()
@@ -192,6 +222,19 @@ private class Edits(
             list.deletedStamp = stamp
         }
     }
+
+    /** Whether the listener put a song in or took one out; one that went with its file was not taken out. */
+    private fun rowsEdited(was: List<String>, now: List<String>): Boolean {
+        if (was == now) return false
+        val before = was.groupingBy { it }.eachCount()
+        val here = now.groupingBy { it }.eachCount()
+        return here.any { (song, count) -> count > (before[song] ?: 0) } ||
+            countRemovals && before.any { (song, count) -> song !in gone && count > (here[song] ?: 0) }
+    }
+
+    private fun isAsWritten(playlist: Playlist, list: ListMark): Boolean =
+        list.aliveHere && playlist.name == list.name && playlist.includeInSmart == list.smart &&
+            playlist.trackIds == state.rowsOf(list).map { it.song }.filterNot(::isAbsentId)
 
     private fun Playlist.sameAs(other: Playlist): Boolean =
         name == other.name && includeInSmart == other.includeInSmart && trackIds == other.trackIds
