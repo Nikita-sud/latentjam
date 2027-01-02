@@ -6,7 +6,7 @@
 # A change to anything in this file needs an fdroiddata MR (fdroid_recipe.py check says so).
 appid: io.github.nikitasud.latentjam.kmp
 
-# The NDK `ndk:` names; checked against ndkVersion in core/{ort-ops,map-native,audio-dsp}.
+# The NDK `ndk:` names; checked against ndkVersion in core/{inference,map-native,audio-dsp}.
 ndk_version: 28.2.13676358
 
 # App-level fields the bot depends on.
@@ -19,20 +19,17 @@ app:
     - 10 * %c + 3
     - 10 * %c + 4
 
-# The address tools/release/build.sh clones from (ORT_SOURCE_URL; test_build_sh.py holds the two equal): the history of
-# github.com/microsoft/onnxruntime, which has answered 404 since 2026-11-18. `build.sh fdroid-prebuild arm64-v8a`
-# refuses a checkout whose commit is not the pinned one.
-# A srclib of its own, not fdroiddata's `onnxruntime`: Ente Photos builds another commit from that one
-# (metadata/io.ente.photos.fdroid.yml, seen 2026-11-24), which this address does not hold.
-srclibs:
-  onnxruntime-latentjam:
-    RepoType: git
-    Repo: https://github.com/Nikita-sud/onnxruntime.git
-    Prepare: git submodule update --init --recursive --depth 1
+# Each ABI builds the same local Rust sources. Only the compiler and its
+# standard library are installed outside the scanned tree during prebuild.
+srclibs: {}
 
 # Ascending ABI digit (androidApp/build.gradle.kts abiVersionDigits): the bot zips these with the sorted codes.
 builds:
+
   - subdir: androidApp
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev rustup
     gradle:
       - yes
     prebuild: bash ../tools/release/build.sh fdroid-prebuild armeabi-v7a
@@ -46,20 +43,18 @@ builds:
     ndk: r28c
     gradleprops:
       - latentjam.fdroid=true
+      - latentjam.desktopCodecs=ON
       - latentjam.fdroidAbi=armeabi-v7a
 
   - subdir: androidApp
     sudo:
       - apt-get update
-      - apt-get install -y g++ make ninja-build python3-flatbuffers
+      - apt-get install -y gcc libc-dev rustup
     gradle:
       - yes
-    srclibs:
-      - onnxruntime-latentjam@v1.26.0
-    prebuild: bash ../tools/release/build.sh fdroid-prebuild arm64-v8a $$onnxruntime-latentjam$$ $$NDK$$ $$SDK$$
+    prebuild: bash ../tools/release/build.sh fdroid-prebuild arm64-v8a
     scanignore:
       - androidApp/src/main/assets/ml/*.bin
-      - build/reduced-ort/maven
     scandelete:
       - tools/fuzz/corpus
       - core/smart/src/commonTest/resources
@@ -68,9 +63,13 @@ builds:
     ndk: r28c
     gradleprops:
       - latentjam.fdroid=true
+      - latentjam.desktopCodecs=ON
       - latentjam.fdroidAbi=arm64-v8a
 
   - subdir: androidApp
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev rustup
     gradle:
       - yes
     prebuild: bash ../tools/release/build.sh fdroid-prebuild x86
@@ -84,9 +83,13 @@ builds:
     ndk: r28c
     gradleprops:
       - latentjam.fdroid=true
+      - latentjam.desktopCodecs=ON
       - latentjam.fdroidAbi=x86
 
   - subdir: androidApp
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev rustup
     gradle:
       - yes
     prebuild: bash ../tools/release/build.sh fdroid-prebuild x86_64
@@ -100,4 +103,5 @@ builds:
     ndk: r28c
     gradleprops:
       - latentjam.fdroid=true
+      - latentjam.desktopCodecs=ON
       - latentjam.fdroidAbi=x86_64

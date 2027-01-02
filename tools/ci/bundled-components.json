@@ -19,16 +19,22 @@
       "url": "https://github.com/macosforge/alac/tree/c38887c5c5e64a4b31108733bd79ca9b2496d987"
     },
     {
-      "name": "Arm KleidiAI",
-      "path": "core/ort-ops/src/main/cpp/vendor/kleidiai",
-      "license": "Apache-2.0",
-      "url": "https://github.com/ARM-software/kleidiai"
+      "name": "LatentJam Desktop Opus decoder (libopus 1.3.1 port)",
+      "path": "core/audio-dsp/desktop-codecs/vendor/lj-codec-opus",
+      "license": "Apache-2.0 AND BSD-3-Clause",
+      "url": "https://github.com/xiph/opus/tree/v1.3.1"
     },
     {
-      "name": "ONNX Runtime C API headers",
-      "path": "core/ort-ops/src/main/cpp/vendor/onnxruntime",
-      "license": "MIT",
-      "url": "https://github.com/microsoft/onnxruntime"
+      "name": "LatentJam Desktop Apple Lossless decoder",
+      "path": "core/audio-dsp/desktop-codecs/vendor/lj-codec-alac",
+      "license": "Apache-2.0",
+      "url": "https://github.com/macosforge/alac"
+    },
+    {
+      "name": "LatentJam lj-infer",
+      "path": "core/inference/rust/lj-infer",
+      "license": "Apache-2.0 AND MIT AND Zlib",
+      "url": "https://github.com/Nikita-sud/latentjam"
     },
     {
       "name": "qdtsne",
@@ -76,11 +82,11 @@
     },
     "mnv4_audio.onnx": {
       "license": "Apache-2.0",
-      "provenance": "LICENSE-MODEL.txt and training-credits.tsv. S384-C step 62500 (MN10 / PE-AV Large / CLAP2-L), then QAT against frozen C for 6000 weight and 2000 joint steps. Q4 B32, INT8, 97 activation ranges. Original teacher corpora not independently cleared."
+      "provenance": "LICENSE-MODEL.txt and training-credits.tsv. fp_window at step 48000. Teachers MN10 and a mix of MN10, PE-AV Large and CLAP2-L. 78 BatchNorm layers recalibrated on 960 training windows. 6000 weight and 1500 joint QAT updates against the frozen student. Q4 B32, INT8, 97 activation ranges. Original teacher corpora not independently cleared. Search by sound uses linear384.f16 and words.ljq mapped to fp_window on the training split. The 32 directions in sound_titles.ljt use the same mapping and training-only calibration."
     },
     "universal_semantic_head.onnx": {
       "license": "Apache-2.0",
-      "provenance": "LICENSE-MODEL.txt and training-credits.tsv. 27 scores fitted on pre-QAT S384-C B32 using MN10 targets, FMA genres and weak effects labels. Head reused unchanged with C QAT."
+      "provenance": "LICENSE-MODEL.txt and training-credits.tsv. 27 scores fitted on pre-QAT S384-C B32 using MN10 targets, FMA genres and weak effects labels. The head is used unchanged with fp_window."
     },
     "text_encoder.onnx": {
       "license": "Apache-2.0",
@@ -89,6 +95,20 @@
     "text_vocab.txt": {
       "license": "Apache-2.0",
       "provenance": "LICENSE-MODEL.txt; local WordPiece vocabulary"
+    },
+    "linear384.f16": {
+      "license": "Apache-2.0",
+      "provenance": "LICENSE-MODEL.txt; search by sound, the linear map from a sentence to the fp_window audio space"
+    },
+    "words.ljq": {
+      "license": "Apache-2.0",
+      "provenance": "LICENSE-MODEL.txt; search by sound, word directions in the fp_window audio space"
+    }
+  },
+  "shared": {
+    "composeApp/src/commonMain/composeResources/files/sound_titles.ljt": {
+      "license": "Apache-2.0",
+      "provenance": "LICENSE-MODEL.txt; 32 directions that name sound mixes, mapped to fp_window"
     }
   }
 }

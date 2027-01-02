@@ -232,9 +232,9 @@ whose file is already on the default branch, which the first dry run's would not
    digit): downloads the `android` job's artifact **by id** (not by name: any job of the
    run, including the third-party fdroid container, can upload artifacts); runs only `actions/download-artifact`
    (pinned SHA) and build-tools 36.0.0
-   binaries; no Gradle, no repository code. Keystore secret → `$RUNNER_TEMP`, `apksigner sign --ks-type PKCS12 --ks-key-alias release
+   binaries; no Gradle, no repository code. Keystore secret → `$RUNNER_TEMP`, `apksigner sign --ks-type PKCS12 --ks-key-alias release-2
    --ks-pass env:LJ_KS_PASS --key-pass env:LJ_KEY_PASS --v4-signing-enabled false` (v2+v3, minSdk from the APK),
-   no `set -x`; then `apksigner verify --print-certs` (exactly one signer, SHA-256 = pinned DD:70:01:B3:…, v2
+   no `set -x`; then `apksigner verify --print-certs` (exactly one signer, SHA-256 = pinned FA:CE:82:4B:…, v2
    present per `apksigner verify --verbose`; both digests normalised to lowercase hex without colons before comparing, and a test that a wrong
    certificate fails) and `zipalign -c -P 16 -v 4`; keystore deleted in an `if: always()` step. Uploads signed APKs only.
 5. `draft` (`contents: write`; the workflow's top-level permissions are `contents: read`, every other job
@@ -329,7 +329,7 @@ with `--server`, build.py:1189). Never push throwaway `v*` tags (they would
 
 - Create environment `release` (required reviewer: himself, admin bypass off, tags `v*`); tag ruleset
   (create/update/delete).
-- `base64 -i ~/Documents/LJ/keys/latentjam-release.p12 | gh secret set RELEASE_KEYSTORE_B64 --env release`,
+- `base64 -i ~/Documents/LJ/keys/latentjam-release-rotated.p12 | gh secret set RELEASE_KEYSTORE_B64 --env release`,
   `gh secret set RELEASE_KEYSTORE_PASSWORD --env release` and `gh secret set RELEASE_KEY_PASSWORD --env release`
   (interactive prompts; the two may be equal).
 - Phase 2: upload key, its passwords, Play service-account JSON.
@@ -492,7 +492,7 @@ step list made consistent, render through `write_yaml`, canonical `10 * %c + 1`;
 tag, re-render rule excludes !54838; tag-run fdroid jobs informational (gate = dry run on the same commit); E3
 measures on a real 1 CPU / 2 GB (VM or cpuset + memory.max); A–D merged to main before release branches,
 `bump` before the first dry run, merge commit when main moved, cut from `origin/main`; fastlane/audit checks in the
-port and preflight; `--verify-tag` and no second draft; `--ks-key-alias release`; Gradle cache disabled in
+port and preflight; `--verify-tag` and no second draft; `--ks-key-alias release-2`; Gradle cache disabled in
 release.yml.
 
 ## Implementation status (2026-11-01, branch claude/release-build-094-cd5256, not pushed)

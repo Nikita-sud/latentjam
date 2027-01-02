@@ -271,17 +271,12 @@ def fdroid_mr(_args):
     fdroid = str(FDROID_PYTHON.parent / "fdroid")
     subprocess.run([fdroid, "rewritemeta", APPID], cwd=FDROIDDATA, check=True, capture_output=True)
     subprocess.run([fdroid, "lint", APPID], cwd=FDROIDDATA, check=True)
-    git("add", "metadata", "srclibs", cwd=FDROIDDATA)
+    git("add", "metadata", cwd=FDROIDDATA)
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=FDROIDDATA).returncode == 0:
         sys.exit(f"{branch}: nothing to commit (already rendered?)")
-    srclib_changed = bool(git("diff", "--cached", "--name-only", "--", "srclibs", cwd=FDROIDDATA))
     git("commit", "--quiet", "-m", f"LatentJam {version} ({base * 10 + 1}-{base * 10 + 4}): frozen per-ABI recipe",
         cwd=FDROIDDATA)
     text = MR_TEXT.format(version=version, first=base * 10 + 1, last=base * 10 + 4, commit=head)
-    if srclib_changed:
-        # Right under the title: it is the one part a reviewer has not seen in an earlier release.
-        title, rest = text.split("\n", 1)
-        text = title + "\n" + SRCLIB_TEXT.format(**ort_source()) + rest
     (RELEASES / version).mkdir(parents=True, exist_ok=True)
     (RELEASES / version / "fdroid-mr.md").write_text(text)
     save_state(version, fdroid_mr_commit=head, fdroid_mr_branch=branch)
@@ -289,34 +284,16 @@ def fdroid_mr(_args):
           f"Owner: git -C {FDROIDDATA} push fork {branch}, then open the MR before the tag.")
 
 
-def ort_source():
-    """The runtime source's address and pinned commit, as tools/release/build.sh has them."""
-    script = (ROOT / "tools/release/build.sh").read_text()
-    return {key.lower(): re.search(rf"^ORT_SOURCE_{key}=(\S+)$", script, re.M).group(1)
-            for key in ("URL", "VERSION", "COMMIT")}
-
-
-# Added to the MR text only when the render changed srclibs/: the owner reads it before he opens the MR.
-SRCLIB_TEXT = """
-This MR also changes `srclibs/`: github.com/microsoft/onnxruntime has answered 404 since 2026-11-18, so the arm64-v8a
-block takes ONNX Runtime's source from the srclib `onnxruntime-latentjam`, {url}, which holds the same history.
-Tag v{version} there is commit {commit}, and `build.sh fdroid-prebuild arm64-v8a` refuses a checkout at any other
-commit. The shared `onnxruntime` srclib is left as it is, because another app builds another commit from it.
-"""
-
 MR_TEXT = """LatentJam {version} ({first}-{last}), commit {commit}
 
-The four per-ABI build blocks no longer change from one release to the next, so checkupdates can ship later tags
-on its own (it copies the last four blocks verbatim; VercodeOperation 10 * %c + 1..4):
+The four per-ABI build blocks use VercodeOperation 10 * %c + 1..4. The update bot can copy them for later tags.
 
-- prebuild is one line calling `tools/release/build.sh fdroid-prebuild <abi>` in the app's repository; for arm64-v8a
-  it builds the reduced ONNX Runtime from the `onnxruntime-latentjam` srclib (native build only, nothing in it is
-  edited) into `build/reduced-ort/maven`, which is scanignored. That built AAR is also in the source tarball.
-- scanignore `androidApp/src/main/assets/ml/*.bin`: data only (packed indices and tables; provenance and licences
-  in `androidApp/src/main/assets/ml/LICENSE-MODEL.txt`).
-- scandelete names whole test/fixture directories: `tools/fuzz/corpus`, `core/smart/src/commonTest/resources`,
-  `core/smart/src/androidHostTest/resources`, `iosApp/iosApp/ml` (the iOS copy of the data).
-- The other three ABIs use Maven Central's onnxruntime-android, as every earlier version did.
+- Each block installs Debian rustup and runs `tools/release/build.sh fdroid-prebuild <abi>` to prepare the pinned
+  compiler, its standard library for the selected target, and CMake.
+- Inference and audio analysis build from Rust and C++ sources in this checkout. Cargo runs offline with a lockfile.
+- The scan exception for `androidApp/src/main/assets/ml/*.bin` covers packed indices and tables. See
+  `androidApp/src/main/assets/ml/LICENSE-MODEL.txt` for provenance and licences.
+- The scanner removes test resources and the duplicate iOS copy of the model assets.
 
 This commit is not tagged yet: the `checkupdates` job stays red until v{version} is pushed; I will retry it then.
 Please do not merge before that. If the bot opens its own MR for v{version} meanwhile, it can be closed in favour of

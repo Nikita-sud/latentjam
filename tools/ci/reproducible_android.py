@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 
@@ -33,8 +34,9 @@ def main():
         "host": platform.platform(), "java": java_version,
         "gradle_wrapper": (ROOT / "gradle/wrapper/gradle-wrapper.properties").read_text(),
         "agp": versions["agp"], "kotlin": versions["kotlin"],
+        "rust": subprocess.check_output(["rustup", "run", "1.98.0", "rustc", "-vV"], text=True).strip(),
         "native_build_config": {name: (ROOT / f"core/{name}/build.gradle.kts").read_text()
-                                for name in ("audio-dsp", "map-native", "ort-ops")},
+                                for name in ("audio-dsp", "map-native", "inference")},
     }}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     for iteration in (1, 2):
@@ -49,12 +51,15 @@ def main():
             log = args.output.with_suffix(f".build{iteration}.log")
             with log.open("w") as stream:
                 subprocess.run(["./gradlew", ":androidApp:assembleRelease", "-Platentjam.fdroid=true",
-                                "--no-build-cache", "--no-configuration-cache", "--max-workers=2"],
+                                "-Platentjam.desktopCodecs=ON", "--no-build-cache", "--no-configuration-cache", "--max-workers=2"],
                                cwd=checkout, stdout=stream, stderr=subprocess.STDOUT, check=True)
             apks = list((checkout / "androidApp/build/outputs/apk/release").glob("*.apk"))
             if len(apks) != 1:
                 raise SystemExit("Expected one unsigned universal F-Droid APK")
             apk = apks[0]
+            subprocess.run([sys.executable, str(checkout / "tools/ci/apk_inventory.py"), str(apk),
+                            "--output", str(args.output.with_suffix(f".build{iteration}.inventory.json")),
+                            "--abis", "arm64-v8a", "armeabi-v7a", "x86", "x86_64"], check=True)
             saved = args.output.with_suffix(f".build{iteration}.apk")
             shutil.copy2(apk, saved)
             report["builds"].append({"sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),

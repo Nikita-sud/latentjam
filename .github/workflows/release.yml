@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/') }}
 env:
   GRADLE_OPTS: -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx4g -Dkotlin.daemon.jvm.options=-Xmx2g
-  # The certificate of every GitHub release APK so far (tools/release/build.sh RELEASE_CERT_SHA256).
-  RELEASE_CERT_SHA256: dd7001b32e9693c346d596fccdd65e6d307590a21878c49d785a2cabb4554a2b
+  # The certificate of GitHub release APKs from 1.0.0 on (tools/release/build.sh RELEASE_CERT_SHA256).
+  RELEASE_CERT_SHA256: face824b2f37fd2a3c4b52d4af0f120d35e17a69cf0ab9639ac8819930d87b02
   BUILD_TOOLS: "36.0.0"
 jobs:
   android:
@@ -44,11 +44,14 @@ jobs:
       - name: Android SDK and native build tools
         run: |
           sdkmanager "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;28.2.13676358" "cmake;3.22.1"
-          python -m pip install cmake==3.31.6 ninja==1.13.2 flatbuffers==25.12.19
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           # No Gradle cache written by other runs reaches release files.
           cache-disabled: true
+      - name: Android Rust toolchain
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          echo "LJ_DESKTOP_CODECS=ON" >> "$GITHUB_ENV"
       - name: Expected version
         id: version
         run: |
@@ -57,10 +60,10 @@ jobs:
             refs/heads/release/*) version=${GITHUB_REF_NAME#release/};;
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Unsigned per-ABI APKs, the reduced ONNX Runtime built from source
-        run: LATENTJAM_ORT_CACHE=0 LATENTJAM_ORT_WORK="$RUNNER_TEMP/ort" tools/release/build.sh android
+      - name: Unsigned per-ABI APKs with source-built inference
+        run: tools/release/build.sh android
       - name: Unsigned Play bundle
-        run: LATENTJAM_REDUCED_ORT_REPO="$GITHUB_WORKSPACE/build/reduced-ort/maven" tools/release/build.sh bundle
+        run: tools/release/build.sh bundle
       - name: Versions match the tag or branch
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -135,6 +138,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-disabled: true
+      - name: iOS Rust toolchain
+        run: rustup toolchain install 1.98.0 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - name: Unsigned IPA
         run: tools/release/build.sh ios
       - id: upload
@@ -161,7 +166,7 @@ jobs:
           LJ_KS_PASS: dry-run-only
         run: |
           set -euo pipefail
-          keytool -genkeypair -keystore "$RUNNER_TEMP/dry.p12" -storetype PKCS12 -alias release -keyalg RSA \
+          keytool -genkeypair -keystore "$RUNNER_TEMP/dry.p12" -storetype PKCS12 -alias release-2 -keyalg RSA \
             -keysize 2048 -validity 1 -dname CN=dry-run -storepass:env LJ_KS_PASS
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           test -x "$tools/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$BUILD_TOOLS" > /dev/null
@@ -170,7 +175,7 @@ jobs:
             [ -f "$apk" ] || continue
             if "$tools/apksigner" verify "$apk" > /dev/null 2>&1; then echo "$apk is already signed"; exit 1; fi
             out="signed/$(basename "${apk%-unsigned.apk}").apk"
-            "$tools/apksigner" sign --ks "$RUNNER_TEMP/dry.p12" --ks-type PKCS12 --ks-key-alias release \
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/dry.p12" --ks-type PKCS12 --ks-key-alias release-2 \
               --ks-pass env:LJ_KS_PASS --key-pass env:LJ_KS_PASS --v1-signing-enabled false \
               --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false --out "$out" "$apk"
             report=$("$tools/apksigner" verify --verbose --print-certs "$out")
@@ -217,7 +222,7 @@ jobs:
             test -n "$apk"
             if "$tools/apksigner" verify "$apk" > /dev/null 2>&1; then echo "$apk is already signed"; exit 1; fi
             out="signed/LatentJam-v$VERSION-$short.apk"
-            "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-type PKCS12 --ks-key-alias release \
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-type PKCS12 --ks-key-alias release-2 \
               --ks-pass env:LJ_KS_PASS --key-pass env:LJ_KEY_PASS --v1-signing-enabled false \
               --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false --out "$out" "$apk"
             report=$("$tools/apksigner" verify --verbose --print-certs "$out")

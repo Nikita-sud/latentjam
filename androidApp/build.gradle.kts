@@ -4,9 +4,7 @@
  */
 import com.android.build.api.artifact.SingleArtifact
 import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 import java.util.Properties
-import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
@@ -17,7 +15,7 @@ plugins {
 
 // The Google Play upload key lives outside the repository; `keystore.properties` at the root
 // (git-ignored) names it. It is used ONLY when a build asks for it with
-// `-Platentjam.playSigning=true`: the GitHub releases keep the debug key, see buildTypes below.
+// `-Platentjam.playSigning=true`: GitHub releases get their key after the build, see buildTypes below.
 val playSigningRequested = providers.gradleProperty("latentjam.playSigning").orNull == "true"
 // `-Platentjam.fdroid=true` is what F-Droid's build server passes: one universal APK, no ABI
 // splits (they would share a versionCode, and fdroidserver expects exactly one output), and
@@ -113,12 +111,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Deliberately the debug key: every install out there (v0.1.0, v0.2.0 sideloads)
-            // carries this signature, and switching keys would force uninstall — losing the
-            // library index and listening history. A sideload-distributed app keeps its
-            // upgrade path by keeping its key. Google Play is a separate channel with its own
-            // signature (Play App Signing re-signs uploads anyway), so only a build that asks
-            // for it — `bundleRelease -Platentjam.playSigning=true` — uses the upload key.
+            // The debug key is for local builds only. A GitHub release is built unsigned and signed afterwards with
+            // the release key (tools/release/build.sh, .github/workflows/release.yml), which a check of the
+            // certificate enforces. Google Play is a separate channel with its own signature (Play App Signing
+            // re-signs uploads anyway), so only a build that asks for it, `bundleRelease -Platentjam.playSigning=true`,
+            // uses the upload key.
             signingConfig = when {
                 playSigningRequested -> signingConfigs.getByName("upload")
                 fdroidBuild || unsignedRequested -> null
@@ -138,9 +135,7 @@ android {
         }
     }
 
-    // One APK per ABI instead of one APK with four: libonnxruntime.so alone is 20-33 MB per
-    // architecture. No universal APK on purpose — shipping it would quietly re-bloat the release
-    // download. Splits apply to every build type, so x86_64 stays in the list for Intel-hosted
+    // One APK per ABI. Splits apply to every build type, so x86_64 stays in the list for Intel-hosted
     // emulators — the release upload simply never includes that file. A Play bundle splits by
     // ABI on Google's side and AGP refuses to build one while these splits are on, so a bundle
     // build (latentjam.bundle, or latentjam.playSigning) turns them off.
@@ -183,41 +178,10 @@ androidComponents {
     }
 }
 
-// Builds that turn the splits off package every ABI a dependency ships, x86 included. An ABI that has
-// ONNX Runtime but not LatentJam's operators (:core:ort-ops) installs, then never loads the music encoder.
 // Device-targeted builds compile the first supported ABI in Studio's preference list. Validate it instead of
 // disabling the gate for the very APK used in release device checks.
 val buildOnlyTargetAbi = providers.gradleProperty("android.buildOnlyTargetAbi").orNull != "false"
 val supportedDeviceAbis = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-// Set by settings.gradle.kts: the reduced ONNX Runtime's ARM64 library hash (empty when none is in use), and whether
-// -Platentjam.stockOrt=true asked for the full runtime. Plain values, read now (configuration cache).
-val reducedOrtLibrarySha256: String = gradle.extensions.extraProperties["latentjam.reducedOrtLibrarySha256"] as String
-val stockOrtRequested: Boolean = gradle.extensions.extraProperties["latentjam.stockOrt"] as Boolean
-// The reduced runtime's AAR carries ARM64 only (tools/runtime/ort_source_build.sh). A release that uses it takes every
-// other ABI it packages from Maven Central's onnxruntime-android, the same dependency debug builds use: resolved by
-// Gradle, checked against tools/runtime/onnxruntime-android-<version>.aar.sha256 and never kept in the source tree.
-// An F-Droid entry for arm64-v8a skips this task and packages none of it.
-val reducedOrtAbis: Set<String> = (gradle.extensions.extraProperties["latentjam.reducedOrtAbis"] as String)
-    .split(',').filter(String::isNotEmpty).toSet()
-val stockOrtAbis: List<String> = if (reducedOrtAbis.isEmpty()) emptyList()
-    else (fdroidAbi?.let(::listOf) ?: listOf("armeabi-v7a", "x86", "x86_64")).filterNot { it in reducedOrtAbis }
-val ortVersion: String = libs.versions.onnxruntime.get()
-val stockOrtJniLibs: TaskProvider<StockOrtJniLibs>? = if (stockOrtAbis.isEmpty()) null
-    else tasks.register<StockOrtJniLibs>("stockOrtJniLibs") {
-        description = "Extracts the non-ARM64 ONNX Runtime libraries of Maven Central's AAR for release builds."
-        aar.from(
-            configurations.detachedConfiguration(
-                dependencies.create("com.microsoft.onnxruntime:onnxruntime-android:$ortVersion@aar"),
-            ),
-        )
-        expectedSha256.set(
-            providers.fileContents(
-                rootProject.layout.projectDirectory.file("tools/runtime/onnxruntime-android-$ortVersion.aar.sha256"),
-            ).asText.map(String::trim),
-        )
-        abis.set(stockOrtAbis)
-        outputDirectory.set(layout.buildDirectory.dir("generated/stockOrtJniLibs"))
-    }
 // A plain list, read now: a provider lambda would capture this script, which the configuration cache
 // cannot store, and every release build would then fail.
 val deviceAbis: List<String> = providers.gradleProperty("android.injected.build.abi").orNull
@@ -233,25 +197,10 @@ androidComponents {
             group = LifecycleBasePlugin.VERIFICATION_GROUP
             description = "Fails when an ABI of this build lacks LatentJam's native libraries."
             nativeLibraries.set(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS))
-            // An F-Droid entry packages only its ABI; the merged libraries may hold others (stockOrtJniLibs skips them).
             requestedAbis.set(deviceAbis.ifEmpty { listOfNotNull(fdroidAbi) })
         }
         tasks.named { it == "assemble$variantName" || it == "bundle$variantName" }
             .configureEach { dependsOn(verify) }
-        // Every release channel ships the reduced ARM64 ONNX Runtime (settings.gradle.kts), unless one asks for the
-        // full one: an ARM64 libonnxruntime.so that is not the reduced runtime's fails the build.
-        if (variant.buildType == "release") {
-            stockOrtJniLibs?.let { variant.sources.jniLibs?.addGeneratedSourceDirectory(it, StockOrtJniLibs::outputDirectory) }
-            val ort = tasks.register<CheckReleaseOnnxRuntime>("check${variantName}OnnxRuntime") {
-                group = LifecycleBasePlugin.VERIFICATION_GROUP
-                description = "Fails when this release packages a full ARM64 ONNX Runtime instead of the reduced one."
-                nativeLibraries.set(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS))
-                expectedSha256.set(reducedOrtLibrarySha256)
-                // The merged libraries hold every ABI; an F-Droid entry for another ABI packages no ARM64 runtime.
-                stockAllowed.set(stockOrtRequested || (fdroidAbi != null && fdroidAbi != "arm64-v8a"))
-            }
-            tasks.named { it == "assemble$variantName" || it == "bundle$variantName" }.configureEach { dependsOn(ort) }
-        }
         // R8 mis-encodes a method that needs more than 256 registers, and the verifier then rejects
         // its class at launch: the 0.8.1 candidate fe24e12c crashed on start in every release build.
         // Every release channel, including universal and device-targeted APKs, runs the gate.
@@ -327,84 +276,6 @@ abstract class CheckDexRegisters : DefaultTask() {
     }
 }
 
-/**
- * The ARM64 ONNX Runtime a release packages is the reduced one settings.gradle.kts substituted (its library hash), or
- * the build asked for the full runtime or packages no ARM64 library ([stockAllowed]: an F-Droid entry for another ABI).
- */
-@DisableCachingByDefault(because = "Hashing one library again is as quick as a cache lookup")
-abstract class CheckReleaseOnnxRuntime : DefaultTask() {
-
-    @get:InputFiles
-    @get:IgnoreEmptyDirectories
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val nativeLibraries: DirectoryProperty
-
-    @get:Input
-    abstract val expectedSha256: Property<String>
-
-    @get:Input
-    abstract val stockAllowed: Property<Boolean>
-
-    @TaskAction
-    fun check() {
-        val library = nativeLibraries.get().asFile.walkTopDown()
-            .firstOrNull { it.name == "libonnxruntime.so" && it.parentFile.name == "arm64-v8a" } ?: return
-        if (stockAllowed.get()) return
-        val expected = expectedSha256.get()
-        if (expected.isEmpty()) {
-            throw GradleException(
-                "This release would package the full ARM64 ONNX Runtime. Build the reduced one first " +
-                    "(tools/runtime/ort_source_build.sh, see tools/runtime/README.md) or pass -Platentjam.stockOrt=true.",
-            )
-        }
-        val actual = MessageDigest.getInstance("SHA-256").digest(library.readBytes())
-            .joinToString("") { "%02x".format(it) }
-        if (actual != expected) throw GradleException("The packaged ARM64 libonnxruntime.so is not the reduced runtime's")
-    }
-}
-
-/**
- * The non-ARM64 libraries of Maven Central's onnxruntime-android AAR ([aar], checked against [expectedSha256]) for
- * [abis], laid out as a jniLibs directory: what a release with the ARM64-only reduced runtime packages for those ABIs.
- */
-@DisableCachingByDefault(because = "Unzipping a few libraries is as quick as a cache lookup")
-abstract class StockOrtJniLibs : DefaultTask() {
-
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val aar: ConfigurableFileCollection
-
-    @get:Input
-    abstract val expectedSha256: Property<String>
-
-    @get:Input
-    abstract val abis: ListProperty<String>
-
-    @get:OutputDirectory
-    abstract val outputDirectory: DirectoryProperty
-
-    @TaskAction
-    fun extract() {
-        val file = aar.singleFile
-        val actual = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
-        if (actual != expectedSha256.get()) throw GradleException("$file is not Maven Central's onnxruntime-android AAR")
-        val output = outputDirectory.get().asFile
-        output.deleteRecursively()
-        val wanted = abis.get().toSet()
-        ZipFile(file).use { zip ->
-            for (entry in zip.entries().asSequence()) {
-                val parts = entry.name.split('/')
-                if (parts.size != 3 || parts[0] != "jni" || parts[1] !in wanted || !parts[2].endsWith(".so")) continue
-                val target = output.resolve("${parts[1]}/${parts[2]}")
-                target.parentFile.mkdirs()
-                zip.getInputStream(entry).use { input -> target.outputStream().use(input::copyTo) }
-            }
-        }
-        val missing = wanted.filterNot { output.resolve("$it/libonnxruntime.so").isFile }
-        if (missing.isNotEmpty()) throw GradleException("$file has no ONNX Runtime for $missing")
-    }
-}
-
 /** Checks every native library required by a packaged runtime, including targeted device builds. */
 @DisableCachingByDefault(because = "Listing the libraries again is as quick as a cache lookup")
 abstract class CheckNativeLibraries : DefaultTask() {
@@ -423,15 +294,19 @@ abstract class CheckNativeLibraries : DefaultTask() {
         val requested = requestedAbis.get().toSet()
         val selected = abis.filter { requested.isEmpty() || it.name in requested }
         val absentAbis = requested - selected.map { it.name }.toSet()
+        val legacy = abis.flatMap { abi ->
+            abi.listFiles().orEmpty().filter { it.name.contains("onnxruntime", ignoreCase = true) || it.name == "libljq4.so" }
+        }
+        if (legacy.isNotEmpty()) throw GradleException("Unexpected legacy inference libraries: $legacy")
         val missing = selected.flatMap { abi ->
-            listOf("libonnxruntime.so", "libonnxruntime4j_jni.so", "libljq4.so", "libljmap.so", "liblj_equalizer.so")
+            listOf("liblj_infer.so", "libljmap.so", "liblj_equalizer.so")
                 .filterNot { abi.resolve(it).isFile }.map { "${abi.name}/$it" }
         }
             .sorted()
         if (selected.isEmpty() || absentAbis.isNotEmpty() || missing.isNotEmpty()) {
             throw GradleException(
                 "Native packaging is incomplete. Missing ABIs: $absentAbis; libraries: $missing. " +
-                    "Every packaged ABI needs the runtime, music operators, map and audio DSP libraries.",
+                    "Every packaged ABI needs inference, map and audio DSP libraries.",
             )
         }
     }

@@ -68,6 +68,20 @@ def main():
         raise SystemExit("ALAC manifest does not cover the vendored files")
     if (alac / "LICENSE").read_text().strip() not in (ROOT / "composeApp/src/commonMain/composeResources/files/licenses/apple-alac.txt").read_text():
         raise SystemExit("Missing Apple ALAC license notice")
+    for path in ("androidApp/src/main/assets/ml", "iosApp/iosApp/ml"):
+        engine_notice = (ROOT / path / "LICENSE-MODEL.txt").read_text()
+        for holder in ("Copyright (c) Microsoft Corporation", "Copyright (C) 2007  Julien Pommier"):
+            if holder not in engine_notice:
+                raise SystemExit("Missing inference engine notice (" + holder + "): " + path)
+    opus = ROOT / "core/audio-dsp/desktop-codecs/vendor/lj-codec-opus/COPYING.libopus"
+    if (ROOT / "androidApp/src/main/assets/LICENSE-libopus.txt").read_bytes() != opus.read_bytes():
+        raise SystemExit("The bundled libopus notice differs from the vendored one")
+    inference = ROOT / "build" / "inference-contracts"
+    subprocess.run(["cmake", "-S", str(ROOT / "core/inference/src/main/cpp"), "-B", str(inference),
+                    "-DLJ_INFERENCE_TESTS=ON", "-DCMAKE_BUILD_TYPE=Release"], check=True)
+    subprocess.run(["cmake", "--build", str(inference), "--parallel", "2"], check=True)
+    subprocess.run(["ctest", "--test-dir", str(inference), "--no-tests=error", "--output-on-failure"], check=True)
+
     audio_build = ROOT / "build/audio-contracts"
     subprocess.run(["cmake", "-S", str(ROOT / "core/audio-dsp/src/main/cpp"), "-B", str(audio_build),
                     "-DLJ_EQ_TESTS=ON", "-DCMAKE_BUILD_TYPE=Debug",

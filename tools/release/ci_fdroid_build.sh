@@ -38,12 +38,10 @@ git -C "$home_vagrant/gradlew-fdroid" pull
 git -C /tmp clone --quiet https://gitlab.com/fdroid/fdroid-bootstrap-buildserver.git
 git -C /tmp/fdroid-bootstrap-buildserver config transfer.fsckObjects true
 
-# An fdroiddata work dir: its config, tools and .gitignore, plus the app's current metadata from master. The recipe's
-# srclib file is in the sparse set whether or not master has it yet: render writes it, and `git add` refuses a path
-# outside the set.
+# Keep srclib metadata for historical blocks. Current blocks build only local source.
 DATA=/fdroiddata
 git clone --quiet --depth 1 --filter=blob:none --sparse https://gitlab.com/fdroid/fdroiddata.git $DATA
-git -C $DATA sparse-checkout set --no-cone /config/ /tools/ /srclibs/onnxruntime-latentjam.yml /.gitignore \
+git -C $DATA sparse-checkout set --no-cone /config/ /tools/ /srclibs/ /.gitignore \
   "/metadata/$APPID.yml"
 cp /tmp/fdroid-bootstrap-buildserver/roles/production_hardening/files/gitconfig $DATA/../.gitconfig
 cd $DATA
@@ -83,3 +81,5 @@ rm "$home_vagrant/fdroiddata" "$home_vagrant/.gitconfig"
 popd
 python3 tools/audit-gradle.py "$APPID"
 ls -l "$DATA/tmp/${APPID}_${CODE}.apk"
+
+python3 "$SRC/tools/ci/apk_inventory.py" "$DATA/tmp/${APPID}_${CODE}.apk" --output "$DATA/tmp/lj-apk.json" --abis "$ABI"

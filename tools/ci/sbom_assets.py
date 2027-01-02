@@ -43,7 +43,7 @@ def main():
     ios = ROOT / "iosApp/iosApp/ml"
     expected = set(manifest["assets"])
     # Every model asset in the tree is reviewed, shipped or not: a new file must be added to the manifest.
-    actual = {p.name for p in android.iterdir() if p.suffix in (".onnx", ".bin", ".json")} | {"text_vocab.txt"}
+    actual = {p.name for p in android.iterdir() if p.suffix in (".onnx", ".bin", ".json", ".f16", ".ljq")} | {"text_vocab.txt"}
     if actual != expected:
         raise ValueError("Review the asset inventory: " + str(actual ^ expected))
     # Only what the APK packages belongs to the application's SBOM: androidResources.ignoreAssetsPattern leaves the
@@ -61,6 +61,19 @@ def main():
             raise ValueError("Android/iOS asset mismatch: " + name)
         add(name, "file", sha, entry["license"], entry["provenance"],
             [str((android / name).relative_to(ROOT)), str((ios / name).relative_to(ROOT))])
+    for path, entry in manifest["shared"].items():
+        add(Path(path).name, "file", digest(ROOT / path), entry["license"], entry["provenance"], [path])
+    # Linked into the native libraries of both apps; the toolchain version is pinned in one place per platform.
+    rust = {re.search(pattern, (ROOT / path).read_text(), re.M).group(1) for path, pattern in (
+        ("core/inference/ios/build-rust.sh", r"^toolchain=(\S+)$"),
+        ("core/audio-dsp/src/main/cpp/desktop_codecs.cmake", r"LJ_RUST_TOOLCHAIN (\S+)\)"))}
+    if len(rust) != 1:
+        raise ValueError("The two platforms name different Rust toolchains: " + str(rust))
+    version = rust.pop()
+    components.append({"bom-ref": "latentjam-bundled:rust-std", "type": "library", "name": "Rust standard library",
+                       "version": version, "licenses": [{"expression": "MIT OR Apache-2.0"}],
+                       "description": "Statically linked into the native libraries. https://github.com/rust-lang/rust/tree/" + version})
+    added.append("latentjam-bundled:rust-std")
     # Connect additions to the application root instead of listing disconnected components.
     application = bom["metadata"]["component"]
     application["type"] = "application"
@@ -69,12 +82,17 @@ def main():
         (ROOT / "androidApp/build.gradle.kts").read_text()).group(1)
     application.pop("purl", None) # The aggregation project's placeholder coordinates are not an artifact.
     lock = (ROOT / "iosApp/Podfile.lock").read_text()
-    version = re.search(r"^  - onnxruntime-c \(([^)]+)\)$", lock, re.M).group(1)
-    ref = "pkg:cocoapods/onnxruntime-c@" + version
-    components.append({"bom-ref": ref, "type": "library", "name": "onnxruntime-c",
-        "version": version, "purl": ref, "licenses": [{"expression": "MIT"}],
+    if "onnxruntime" in lock.lower() or "onnxruntime" in json.dumps(bom).lower():
+        raise ValueError("Unexpected legacy inference dependency in Podfile.lock or CycloneDX")
+    local = re.search(r"^  - LatentJamInference \(([^)]+)\)$", lock, re.M)
+    if not local or '    :path: "../core/inference"' not in lock:
+        raise ValueError("Expected the local LatentJamInference CocoaPod")
+    version = local.group(1)
+    ref = "pkg:cocoapods/LatentJamInference@" + version
+    components.append({"bom-ref": ref, "type": "library", "name": "LatentJamInference",
+        "version": version, "purl": ref, "licenses": [{"expression": "Apache-2.0 AND MIT AND Zlib"}],
         "properties": [{"name": "latentjam:lockfile-sha256", "value": digest(ROOT / "iosApp/Podfile.lock")}],
-        "description": "iOS CocoaPods runtime; exact binary hashes are platform-build artifacts."})
+        "description": "Local iOS static framework built from core/inference."})
     added.append(ref)
     root = application.get("bom-ref")
     if not root:

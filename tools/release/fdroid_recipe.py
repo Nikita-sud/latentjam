@@ -9,7 +9,7 @@
       through fdroidserver's own writer, so `fdroid rewritemeta` leaves them unchanged.
   fdroid_recipe.py check [--master METADATA.yml]
       fails (exit 1) when F-Droid's scanner would reject a block on a `git archive` export of HEAD, when the recipe's
-      pins differ from the tree (ONNX Runtime srclib tag, NDK), or when fdroidserver reads another version from the
+      pins differ from the tree (Rust toolchain and NDK), or when fdroidserver reads another version from the
       tree; exits 3 when the recipe differs from the last four blocks or from the srclib on fdroiddata master, i.e.
       this release needs an fdroiddata MR (fetched from GitLab unless --master gives the file; the srclib is then
       compared only when --master-srclibs names fdroiddata's srclibs directory).
@@ -28,7 +28,6 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,10 +36,9 @@ MASTER_URL = "https://gitlab.com/fdroid/fdroiddata/-/raw/master/metadata/{appid}
 SRCLIB_MASTER_URL = "https://gitlab.com/fdroid/fdroiddata/-/raw/master/srclibs/{name}.yml"
 # Fields checkupdates changes when it copies the blocks; everything else must stay identical.
 PER_RELEASE = {"versionName", "versionCode", "commit", "disable"}
-NDK_MODULES = ["core/ort-ops", "core/map-native", "core/audio-dsp"]
+NDK_MODULES = ["core/inference", "core/map-native", "core/audio-dsp"]
 # Debian trixie's python3-ruamel.yaml (0.18.10+ds-1), which fdroiddata's CI runs fdroidserver on. The writer wraps long
-# scalars by its own version: 0.19 split `... fdroid-prebuild arm64-v8a $$onnxruntime$$` where 0.18 does not, and the
-# MR it rendered failed `fdroid rewritemeta` there (fdroiddata !55889).
+# scalars differently across versions, so a generated metadata file can otherwise fail CI rewritemeta.
 CI_RUAMEL_YAML = "0.18.10"
 
 try:
@@ -74,26 +72,32 @@ def tree_version(root):
 
 
 def tree_pins(root):
-    ort = re.search(r'^onnxruntime = "([^"]+)"', Path(root, "gradle/libs.versions.toml").read_text(), re.M).group(1)
     ndks = {m: re.search(r'ndkVersion = "([^"]+)"', Path(root, m, "build.gradle.kts").read_text()).group(1)
             for m in NDK_MODULES}
-    return ort, ndks
+    return ndks
 
 
 def pin_problems(recipe, root):
     """Check (5): what the recipe pins must be what the tree builds with."""
-    ort, ndks = tree_pins(root)
+    ndks = tree_pins(root)
     problems = []
     for module, ndk in ndks.items():
         if ndk != recipe["ndk_version"]:
             problems.append(f"{module} uses NDK {ndk}, the recipe {recipe['ndk_version']}: update recipe.yml (ndk:, "
                             f"ndk_version), then this release needs an fdroiddata MR")
-    for build in recipe["builds"]:
-        for srclib in build.get("srclibs", []):
-            name, ref = srclib.split("@", 1)
-            if name in recipe["srclibs"] and ref != f"v{ort}":
-                problems.append(f"the recipe builds ORT {ref}, the app uses v{ort}: update recipe.yml, then this "
-                                f"release needs an fdroiddata MR")
+    release = Path(root, "tools/release/build.sh").read_text()
+    rust = re.search(r"^RUST_TOOLCHAIN=(\S+)$", release, re.MULTILINE)
+    for module, variable in (
+        ("core/inference/src/main/cpp/CMakeLists.txt", "toolchain"),
+        ("core/audio-dsp/src/main/cpp/desktop_codecs.cmake", "LJ_RUST_TOOLCHAIN"),
+    ):
+        if not rust or f"set({variable} {rust.group(1)})" not in Path(root, module).read_text():
+            problems.append(f"{module} and the F-Droid prebuild must pin the same Rust compiler")
+    for digit, build in enumerate(recipe["builds"], start=1):
+        if build.get("srclibs") or recipe.get("srclibs"):
+            problems.append(f"block {digit} must build the in-tree inference engine only")
+        if not any("rustup" in step.split() for step in build.get("sudo", [])):
+            problems.append(f"block {digit} must provide rustup")
     return problems
 
 
@@ -169,15 +173,6 @@ def export_head(root, destination):
         archive.extractall(destination, filter="data")
 
 
-def model_prebuild(tree, block):
-    """What a block's prebuild leaves in the scanned tree: the reduced ORT repository for the arm64 block."""
-    if "build/reduced-ort/maven" in block.get("scanignore", []):
-        aar = Path(tree, "build/reduced-ort/maven/com/microsoft/onnxruntime/onnxruntime-android/x/placeholder.aar")
-        aar.parent.mkdir(parents=True)
-        with zipfile.ZipFile(aar, "w") as archive:
-            archive.writestr("classes.jar", b"placeholder")
-
-
 def scan_problems(tree, block):
     """Checks (1) and (2): fdroidserver's own scanner on the tree, as `fdroid build` runs it after prebuild."""
     build = block
@@ -210,7 +205,6 @@ def check(root, master_text, master_srclibs=None):
         for digit, block in enumerate(recipe_builds(recipe), start=1):
             tree = Path(tmp, f"block{digit}")
             subprocess.run(["cp", "-R", str(clean), str(tree)], check=True)
-            model_prebuild(tree, block)
             count, errors = scan_problems(tree, block)
             if count:
                 failures.append(f"block {digit} ({block['gradleprops'][-1]}): the scanner reports {count} "

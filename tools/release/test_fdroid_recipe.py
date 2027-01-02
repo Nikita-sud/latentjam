@@ -20,8 +20,6 @@ except ImportError:
     recipe_tool = None
 
 ELF = b"\x7fELF\x02\x01\x01" + bytes(200)
-# The recipe's srclib: the app's own, next to fdroiddata's shared `onnxruntime`.
-SRCLIB = "onnxruntime-latentjam"
 
 
 def tree_with_flagged_files(root):
@@ -53,7 +51,6 @@ class ScanTest(unittest.TestCase):
             tree_with_flagged_files(tmp)
             if mutate:
                 mutate(Path(tmp))
-            recipe_tool.model_prebuild(tmp, self.blocks[block])
             count, _errors = recipe_tool.scan_problems(tmp, self.blocks[block])
             return count
 
@@ -102,31 +99,19 @@ class BotCopyTest(unittest.TestCase):
         changed["builds"][1]["prebuild"] += " --other"
         self.assertTrue(recipe_tool.recipe_vs_master(changed, text))
 
-    def test_a_srclib_that_differs_from_master_needs_an_mr(self):
+    def test_only_app_sources_are_used_for_inference(self):
         recipe = recipe_tool.load_recipe()
-        same = {name: recipe_tool.dump_yaml(fields) for name, fields in recipe["srclibs"].items()}
-        self.assertEqual(recipe_tool.srclibs_vs_master(recipe, same), [])
-        elsewhere = {SRCLIB: "RepoType: git\nRepo: https://example.org/gone.git\n"}
-        differences = recipe_tool.srclibs_vs_master(recipe, elsewhere)
-        self.assertTrue(any("Repo" in d and "example.org" in d for d in differences), differences)
-        # A srclib master does not have yet needs the MR that adds it.
-        self.assertTrue(recipe_tool.srclibs_vs_master(recipe, {SRCLIB: None}))
-
-    def test_the_srclib_is_the_apps_own(self):
-        # fdroiddata's `onnxruntime` srclib is shared: another app builds another commit from it.
-        recipe = recipe_tool.load_recipe()
-        self.assertEqual(list(recipe["srclibs"]), [SRCLIB])
-        named = [s.split("@")[0] for build in recipe["builds"] for s in build.get("srclibs", [])]
-        self.assertEqual(named, [SRCLIB])
-        self.assertNotIn("$$onnxruntime$$", recipe_tool.RECIPE.read_text())
-        ci = (recipe_tool.ROOT / "tools/release/ci_fdroid_build.sh").read_text()
-        self.assertIn(f"/srclibs/{SRCLIB}.yml", ci)
+        self.assertFalse(recipe.get("srclibs"))
+        for build in recipe["builds"]:
+            self.assertFalse(build.get("srclibs"))
+            self.assertEqual(["androidApp/src/main/assets/ml/*.bin"], build["scanignore"])
+            self.assertIn("latentjam.desktopCodecs=ON", build["gradleprops"])
 
     def test_pins_must_match_the_tree(self):
         recipe = copy.deepcopy(recipe_tool.load_recipe())
         self.assertEqual(recipe_tool.pin_problems(recipe, recipe_tool.ROOT), [])
         recipe["ndk_version"] = "27.0.0"
-        recipe["builds"][1]["srclibs"] = [f"{SRCLIB}@v1.0.0"]
+        recipe["builds"][1]["srclibs"] = ["external-engine@v1.0.0"]
         self.assertEqual(len(recipe_tool.pin_problems(recipe, recipe_tool.ROOT)), 4)
 
 
@@ -184,10 +169,6 @@ class RealCheckupdatesTest(unittest.TestCase):
             self.assertEqual((after.CurrentVersion, after.CurrentVersionCode), ("0.9.5", 464))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipIf(recipe_tool is None, "needs fdroidserver")
 class CiYamlTest(unittest.TestCase):
     """What render writes is what fdroiddata CI's `fdroid rewritemeta` writes: same ruamel.yaml, a no-op rewrite."""
@@ -213,12 +194,10 @@ class CiYamlTest(unittest.TestCase):
             # fdroid rewritemeta: parse with fdroidserver, write with its writer.
             recipe_tool.metadata.write_metadata(target, recipe_tool.metadata.parse_metadata(target))
             self.assertEqual(rendered, target.read_text())
-            # A srclib file that is already there with another address is brought to the recipe's.
-            srclib = out / f"srclibs/{SRCLIB}.yml"
-            recipe = recipe_tool.load_recipe()
-            self.assertEqual(recipe_tool.load_recipe(srclib), recipe["srclibs"][SRCLIB])
-            srclib.write_text("RepoType: git\nRepo: https://example.org/gone.git\n")
-            recipe_tool.render(root, "0" * 40, base, out)
-            self.assertEqual(recipe_tool.load_recipe(srclib), recipe["srclibs"][SRCLIB])
-            # The line that broke !55889 stays whole, as CI's writer keeps it.
-            self.assertIn(f"fdroid-prebuild arm64-v8a $${SRCLIB}$$", rendered)
+            self.assertFalse((out / "srclibs").exists())
+            for abi in ("armeabi-v7a", "arm64-v8a", "x86", "x86_64"):
+                self.assertIn(f"fdroid-prebuild {abi}\n", rendered)
+
+
+if __name__ == "__main__":
+    unittest.main()

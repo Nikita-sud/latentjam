@@ -30,8 +30,23 @@ jobs:
           packages: platform-tools
       - name: Android SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Android Rust toolchain
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          echo "LJ_DESKTOP_CODECS=ON" >> "$GITHUB_ENV"
       - name: Host tests, device test compilation, resources and Kotlin Native identifiers
-        run: ./gradlew testAndroidHostTest :core:playback:compileAndroidDeviceTest --max-workers=2
+        run: ./gradlew testAndroidHostTest :core:playback:compileAndroidDeviceTest :core:smart:compileAndroidDeviceTest --max-workers=2
+      - name: Local inference contracts and kernels on the bundled models
+        env:
+          LJ_INFER_MODELS: ${{ github.workspace }}/androidApp/src/main/assets/ml
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/inference-tests"
+          export RUSTC="$(rustup which --toolchain 1.98.0 rustc)"
+          export RUSTDOC="$(rustup which --toolchain 1.98.0 rustdoc)"
+          cargo_bin="$(rustup which --toolchain 1.98.0 cargo)"
+          "$cargo_bin" test --frozen --release --manifest-path core/inference/rust/Cargo.toml
+          "$cargo_bin" test --frozen --release --manifest-path core/inference/rust/Cargo.toml -p lj-infer --lib
+          "$cargo_bin" test --frozen --release --config profile.release.strip=false --manifest-path core/audio-dsp/desktop-codecs/Cargo.toml
       - name: Compact runtime packaging guards
         run: python3 -m unittest discover -s tools/runtime -p "test_compact_release.py"
       - name: Tag oracle regression checks
@@ -51,13 +66,12 @@ jobs:
       - name: Native cancellation, deterministic output, sanitizers and notices
         run: python3 tools/ci/native_verify.py
       - name: Optimized release, DEX and native gates
-        # Maven Central's full runtime here; compact-release.yml builds and checks the reduced one every channel ships.
-        run: ./gradlew :androidApp:assembleRelease :androidApp:checkReleaseDexRegisters :androidApp:checkReleaseNativeLibraries -Platentjam.composeReports=true -Platentjam.stockOrt=true --max-workers=2
+        run: ./gradlew :androidApp:assembleRelease :androidApp:checkReleaseDexRegisters :androidApp:checkReleaseNativeLibraries -Platentjam.composeReports=true --max-workers=2
       - name: APK inventory and 16 KiB alignment
         run: python3 tools/ci/apk_inventory.py androidApp/build/outputs/apk/release --output build/reports/apks.json --abis arm64-v8a armeabi-v7a x86_64
       - name: Universal F-Droid release, DEX and all four native ABIs
         run: |
-          ./gradlew :androidApp:clean :androidApp:assembleRelease -Platentjam.fdroid=true -Platentjam.stockOrt=true --max-workers=2
+          ./gradlew :androidApp:clean :androidApp:assembleRelease -Platentjam.fdroid=true --max-workers=2
           python3 tools/ci/apk_inventory.py androidApp/build/outputs/apk/release --output build/reports/fdroid-apks.json --abis arm64-v8a armeabi-v7a x86 x86_64
       - name: CycloneDX and bundled components
         run: |
@@ -88,8 +102,28 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v5
+      - name: iOS Rust toolchain
+        run: rustup toolchain install 1.98.0 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - name: Test common and platform code on an arm64 simulator
         run: python3 tools/ci/ios_verify.py
+      # The Android job is x86-64: the kernels almost every phone runs are compiled and tested only here.
+      - name: ARM64 inference kernels and analysis decoders
+        env:
+          LJ_INFER_MODELS: ${{ github.workspace }}/androidApp/src/main/assets/ml
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/inference-tests"
+          export RUSTC="$(rustup which --toolchain 1.98.0 rustc)"
+          export RUSTDOC="$(rustup which --toolchain 1.98.0 rustdoc)"
+          cargo_bin="$(rustup which --toolchain 1.98.0 cargo)"
+          "$cargo_bin" test --frozen --release --manifest-path core/inference/rust/Cargo.toml
+          "$cargo_bin" test --frozen --release --manifest-path core/inference/rust/Cargo.toml -p lj-infer --lib
+          "$cargo_bin" test --frozen --release --config profile.release.strip=false --manifest-path core/audio-dsp/desktop-codecs/Cargo.toml
+      - name: Verify ARM64 SMART dot products and hub scores
+        run: |
+          cmake -S core/inference/src/main/cpp -B build/inference-contracts -DLJ_INFERENCE_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/inference-contracts --target ljdots_test --parallel 2
+          # Run directly so an unsupported CPU (exit 77) fails this ARM64 job.
+          build/inference-contracts/ljdots_test
       - name: Native DSP and Apple Audio Unit offline renders
         run: |
           cmake -S core/audio-dsp/src/main/cpp -B build/apple-audio-contracts -DLJ_EQ_TESTS=ON -DLJ_EQ_APPLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release
@@ -100,6 +134,8 @@ jobs:
         run: pod install --deployment
       - name: Compile and link Swift, CocoaPods and Compose
         run: xcodebuild -workspace iosApp/iosApp.xcworkspace -scheme iosApp -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
+      - name: Run the three local models on an iPhone simulator
+        run: python3 tools/ci/ios_verify.py --smoke build/ios/Build/Products/Debug-iphonesimulator/LatentJam.app
       - uses: actions/upload-artifact@v4
         if: always()
         with:
