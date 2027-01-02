@@ -18,13 +18,20 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.0",
+          "date": "2027-01-02T10:47:28Z",
+          "localizedDescription": "LatentJam is out of beta. SMART has a new, smaller sound model, search understands how a song sounds, and your favourites, playlists and history can stay the same on several devices. Still fully on-device: no account, no catalogue, no network.",
+          "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v1.0.0/LatentJam-v1.0.0-unsigned.ipa",
+          "size": 38893897,
+          "buildVersion": "52",
+          "minOSVersion": "15.1"
+        },
+        {
           "version": "0.9.10",
           "date": "2026-12-27T14:29:48Z",
           "localizedDescription": "This release is a long round of fixes: no new features apart from the notice above. Still fully on-device: no account, no catalogue, no network.",
           "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.10/LatentJam-v0.9.10-unsigned.ipa",
-          "size": 46789413,
-          "buildVersion": "51",
-          "minOSVersion": "15.1"
+          "size": 46789413
         },
         {
           "version": "0.9.9",
@@ -173,11 +180,11 @@
           "NSAppleMusicUsageDescription": "LatentJam uses your on-device music library to organize tracks and make private recommendations locally."
         }
       },
-      "version": "0.9.10",
-      "versionDate": "2026-12-27T14:29:48Z",
-      "versionDescription": "This release is a long round of fixes: no new features apart from the notice above. Still fully on-device: no account, no catalogue, no network.",
-      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v0.9.10/LatentJam-v0.9.10-unsigned.ipa",
-      "size": 46789413
+      "version": "1.0.0",
+      "versionDate": "2027-01-02T10:47:28Z",
+      "versionDescription": "LatentJam is out of beta. SMART has a new, smaller sound model, search understands how a song sounds, and your favourites, playlists and history can stay the same on several devices. Still fully on-device: no account, no catalogue, no network.",
+      "downloadURL": "https://github.com/Nikita-sud/latentjam/releases/download/v1.0.0/LatentJam-v1.0.0-unsigned.ipa",
+      "size": 38893897
     }
   ],
   "news": []
