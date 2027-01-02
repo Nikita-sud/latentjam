@@ -249,16 +249,25 @@ internal class IosRecoveryDirectory(private val root: String) : RecoveryDirector
 public class IosPrivateFiles internal constructor(private val root: String) {
     private val directory = DirectoryOnce(root)
 
-    public fun write(name: String, bytes: ByteArray) {
+    /**
+     * [durable] holds the caller until the bytes are on the disk, tens of milliseconds, so that a power cut cannot
+     * leave an empty file under the name: for the one write after which the only other copy is removed.
+     */
+    public fun write(name: String, bytes: ByteArray, durable: Boolean = false) {
         val path = childOf(root, name)
         val partial = childOf(root, "$name$PARTIAL")
         directory.ensure()
         val file = openFile(partial, O_RDWR or O_CREAT or O_TRUNC) ?: throw IllegalStateException("create failed: errno $errno")
-        file.use { it.write(0, bytes) }
-        if (rename(partial, path) != 0) {
-            val code = errno
-            deleteFile(partial)
-            throw IllegalStateException("rename failed: errno $code")
+        try {
+            file.use {
+                it.write(0, bytes)
+                if (durable) it.force()
+            }
+            if (rename(partial, path) != 0) throw IllegalStateException("rename failed: errno $errno")
+        } catch (failure: Exception) {
+            // On a full disk the partial file would hold the space that is missing.
+            try { deleteFile(partial) } catch (_: Exception) { /* The first failure is the one to report. */ }
+            throw failure
         }
     }
 
@@ -274,8 +283,11 @@ public class IosPrivateFiles internal constructor(private val root: String) {
 
     public fun names(): List<String> = namesIn(root)
 
-    private companion object {
-        const val PARTIAL = ".partial"
+    public companion object {
+        private const val PARTIAL = ".partial"
+
+        /** Where the app keeps texts with a line per song; null when the system names no such place. */
+        public fun payloads(): IosPrivateFiles? = IosPaths.appSupport()?.let { IosPrivateFiles("$it/payloads") }
     }
 }
 

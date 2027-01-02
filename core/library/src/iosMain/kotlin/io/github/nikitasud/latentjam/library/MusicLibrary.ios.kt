@@ -178,49 +178,59 @@ internal class IosMusicLibrary(
      * zero songs is incomplete on its own — a library that never held imports offers nothing to
      * contrast the empty query with, which is exactly the case pruning used to erase.
      */
+    // The screens ask from the main thread, at every return to the app: joining and sorting ten thousand songs there
+    // stops the frames for a tenth of a second or more.
     override suspend fun scan(): LibraryScan {
         val hidden = hiddenTrackIdValues()
         val excludedSources = excludedSourceIds()
         val snapshot = sourceSnapshot(prompt = true)
-        val documents = snapshot.documents.filterNot { sourceId(it) in excludedSources }
-        val device = if (DEVICE_MUSIC_SOURCE_ID in excludedSources) emptyList() else snapshot.device
-        val merged = mergeSources(documents, device)
-        val shown = merged.listed
-            .filterNot { it.id.value in hidden }
-            .sortedBy { it.title?.lowercase() ?: "" }
-        val shownIds = shown.mapTo(HashSet()) { it.id }
-        return LibraryScan(
-            tracks = shown,
-            complete = isCompleteSnapshot(snapshot, excludedSources),
-            // Hidden, of a source switched off, or a Music.app song an import stands in for: out of sight, not gone.
-            notShown = notShownIds(known = snapshot.documents + snapshot.device, shown = shown),
-            shadowed = merged.shadowed.filterNot { it.id.value in hidden },
-            listedCopies = buildMap {
-                for ((song, copies) in merged.copies) copies.firstOrNull { it in shownIds }?.let { put(song, it) }
-            },
-        )
+        return withContext(Dispatchers.Default) {
+            val documents = snapshot.documents.filterNot { sourceId(it) in excludedSources }
+            val device = if (DEVICE_MUSIC_SOURCE_ID in excludedSources) emptyList() else snapshot.device
+            val merged = mergeSources(documents, device)
+            val shown = merged.listed
+                .filterNot { it.id.value in hidden }
+                .sortedBy { it.title?.lowercase() ?: "" }
+            val shownIds = shown.mapTo(HashSet()) { it.id }
+            LibraryScan(
+                tracks = shown,
+                complete = isCompleteSnapshot(snapshot, excludedSources),
+                // Hidden, of a source switched off, or a Music.app song an import stands in for: out of sight, not gone.
+                notShown = notShownIds(known = snapshot.documents + snapshot.device, shown = shown),
+                shadowed = merged.shadowed.filterNot { it.id.value in hidden },
+                listedCopies = buildMap {
+                    for ((song, copies) in merged.copies) copies.firstOrNull { it in shownIds }?.let { put(song, it) }
+                },
+            )
+        }
     }
 
     override suspend fun tracks(): List<TrackDescriptor> {
         val hidden = hiddenTrackIdValues()
         val excludedSources = excludedSourceIds()
         val snapshot = sourceSnapshot(prompt = true)
-        val documents = snapshot.documents.filterNot { sourceId(it) in excludedSources }
-        val device = if (DEVICE_MUSIC_SOURCE_ID in excludedSources) emptyList() else snapshot.device
-        return mergeSources(documents, device).listed
-            .filterNot { it.id.value in hidden }
-            .sortedBy { it.title?.lowercase() ?: "" }
+        return withContext(Dispatchers.Default) {
+            val documents = snapshot.documents.filterNot { sourceId(it) in excludedSources }
+            val device = if (DEVICE_MUSIC_SOURCE_ID in excludedSources) emptyList() else snapshot.device
+            mergeSources(documents, device).listed
+                .filterNot { it.id.value in hidden }
+                .sortedBy { it.title?.lowercase() ?: "" }
+        }
     }
 
     override suspend fun allKnownTracks(): List<TrackDescriptor> {
         val snapshot = sourceSnapshot()
-        return mergeSources(snapshot.documents, snapshot.device).listed
-            .sortedBy { it.title?.lowercase() ?: "" }
+        return withContext(Dispatchers.Default) {
+            mergeSources(snapshot.documents, snapshot.device).listed
+                .sortedBy { it.title?.lowercase() ?: "" }
+        }
     }
 
     override suspend fun shadowedTracks(): List<TrackDescriptor> {
         val snapshot = sourceSnapshot()
-        return mergeSources(snapshot.documents, snapshot.device).shadowed
+        return withContext(Dispatchers.Default) {
+            mergeSources(snapshot.documents, snapshot.device).shadowed
+        }
     }
 
     /**
@@ -475,7 +485,7 @@ internal class IosMusicLibrary(
     private fun String?.normalizedIdentityPart(): String? = this
         ?.trim()
         ?.lowercase()
-        ?.replace(Regex("\\s+"), " ")
+        ?.replace(WHITESPACE, " ")
         ?.takeIf(String::isNotBlank)
 
     /** Requests the system privacy grant once, on the main thread as UIKit expects. */
@@ -1265,3 +1275,5 @@ internal fun releaseYear(date: NSDate?, phone: NSCalendar = NSCalendar.currentCa
 
 /** The tag readers' bounds: a placeholder date ("year one") is no release year. */
 private val RELEASE_YEARS = 1000..2999
+
+private val WHITESPACE = Regex("\\s+")
