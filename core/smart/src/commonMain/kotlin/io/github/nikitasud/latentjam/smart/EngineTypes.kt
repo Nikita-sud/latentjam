@@ -8,7 +8,7 @@ package io.github.nikitasud.latentjam.smart
  * Typed failure reasons surfaced by the engine and its backends.
  *
  * These are the ONLY error vocabulary of the module: platform backends must
- * translate their native failures (ORT status codes, Core ML errors, …) into
+ * translate their native failures (native session and decoder errors) into
  * one of these before crossing the common boundary, so callers never need
  * platform-specific error handling.
  */

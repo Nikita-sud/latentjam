@@ -1,0 +1,2 @@
+-keep class io.github.nikitasud.latentjam.smart.InferenceNative { native <methods>; }
+-keep class io.github.nikitasud.latentjam.smart.chain.AndroidBatchDotProducts { native <methods>; }

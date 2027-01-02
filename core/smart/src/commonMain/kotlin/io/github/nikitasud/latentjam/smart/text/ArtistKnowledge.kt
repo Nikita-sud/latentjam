@@ -50,7 +50,24 @@ public class ArtistKnowledge(
      * pack entry was rejected as a foreign-script homonym). Null when the pack or adapter is absent.
      */
     public fun adapterDescriptor(text: FloatArray?): FloatArray? =
-        if (pack == null || text == null) null else adapter?.descriptor(text)
+        if (pack == null || text == null) null else unpacked?.descriptor(text) ?: adapter?.descriptor(text)
+
+    // Only for the length of [forManyTracks].
+    private var unpacked: ArtistAdapter.Unpacked? = null
+
+    /** [adapterDescriptor] is several times faster within [block], for some memory; one such run at a time, on one thread. */
+    internal inline fun <T> forManyTracks(block: () -> T): T {
+        unpacked = try {
+            if (pack == null) null else adapter?.Unpacked()
+        } catch (_: Throwable) {
+            null // Without the memory for it the packed form gives the same answers.
+        }
+        try {
+            return block()
+        } finally {
+            unpacked = null
+        }
+    }
 
     /**
      * The teacher's language and decade for a track tagged [artist], read from the same entity

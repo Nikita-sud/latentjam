@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Full planner parity and opt-in timings; synthetic fixtures and a stand-in predictor exclude ORT time. */
+/** Full planner parity and opt-in timings; synthetic fixtures and a stand-in predictor exclude model execution time. */
 class ChainPlanningDeviceTest {
     @Test
     fun nativePlanningKeepsEveryPickAndScore() {

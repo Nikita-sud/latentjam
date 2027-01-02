@@ -61,7 +61,7 @@ class SmartInferenceDeviceTest {
         assertTrue(embedding.all(Float::isFinite))
         assertTrue(norm(embedding) in 0.99f..1.01f)
 
-        // The map and energy-aware sequencing use the fifth graph, which used to be omitted
+        // The map and energy-aware sequencing use the semantic head, which used to be omitted
         // from this "all graphs" smoke test. Exercise its batched path with real audio output.
         audio.loadSemanticModel().getOrThrow()
         val semantics = audio.classify(listOf(embedding, embedding)).getOrThrow()

@@ -12,7 +12,7 @@ layer is read off its weights.
     python make_q4_encoder.py STANDIN.onnx OUT.onnx --calibration windows.npy [--lib libljq4.dylib]
 
 windows.npy: int16 [N, 320000], mono 32 kHz. With --lib (a host build of core/ort-ops, see its
-CMakeLists.txt) the result is run against the INT8 graph of the same stand-in and against the stand-in.
+CMakeLists.txt; the directory was removed after commit 72770e9be) the result is run against the INT8 graph of the same stand-in and against the stand-in.
 """
 import argparse
 import json

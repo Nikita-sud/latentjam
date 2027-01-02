@@ -279,9 +279,9 @@ internal class MappedHalfRowStore(
         return try { RandomAccessFile(path, "rw") } finally { path.delete() }
     }
 
-    private class MappedHalfRow(
-        private val segment: ShortBuffer,
-        private val offset: Int,
+    internal class MappedHalfRow(
+        internal val segment: ShortBuffer,
+        internal val offset: Int,
         override val size: Int,
     ) : StoredVectorRow {
         override fun get(d: Int): Float = HalfFloat.toFloat(segment.get(offset + d))

@@ -4,15 +4,12 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import io.github.nikitasud.latentjam.smart.InferenceSession
 import io.github.nikitasud.latentjam.smart.AUDIO_EMBEDDING_DIM
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.nikitasud.latentjam.smart.TrackId
 import java.io.File
-import java.nio.FloatBuffer
 import kotlin.math.sqrt
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -72,19 +69,10 @@ class ScaleReviewDeviceBenchmark {
             println("LJ_SCALE classify skipped: no $head")
             return
         }
-        val env = OrtEnvironment.getEnvironment()
-        val options = OrtSession.SessionOptions().apply {
-            setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
-            setIntraOpNumThreads(1)
-            setInterOpNumThreads(1)
-        }
-        env.createSession(head.readBytes(), options).use { session ->
-            val input = session.inputNames.first()
+        InferenceSession(head.readBytes(), InferenceSession.Graph.Semantic).use { session ->
             val batch = FloatArray(BATCH * SmartSnapshot.AUDIO_DIM)
             fill(batch, BATCH, SmartSnapshot.AUDIO_DIM)
-            fun once() = OnnxTensor.createTensor(env, FloatBuffer.wrap(batch), longArrayOf(BATCH.toLong(), AUDIO_EMBEDDING_DIM.toLong())).use { t ->
-                session.run(mapOf(input to t)).use { }
-            }
+            fun once() = session.semantic(batch, BATCH)
             repeat(5) { once() }
             for (n in listOf(5_000, 20_000)) {
                 val batches = (n + BATCH - 1) / BATCH

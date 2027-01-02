@@ -29,12 +29,12 @@ internal class IntentAffinity(
         return similarities[slot]
     }
 
-    fun adjustment(pool: IntArray, semantic: FloatArray, trackText: FloatArray): FloatArray? {
+    fun adjustment(pool: IntArray, semantic: FloatArray, trackText: FloatArray, omitSound: Boolean = false): FloatArray? {
         if (pool.size < SemanticZ.MIN_VALID || !credits.present(reference)) return null
         val names = SemanticZ.standardize(FloatArray(pool.size) { creditCosine(pool[it]) }) ?: return null
         val sound = SemanticZ.standardize(FloatArray(pool.size) { audio[pool[it]] }) ?: return null
         return FloatArray(pool.size) { i ->
-            adjustment(audio[pool[i]], sound[i], semantic[i], trackText[i], names[i])
+            adjustment(audio[pool[i]], if (omitSound) 0f else sound[i], semantic[i], trackText[i], names[i])
         }
     }
 

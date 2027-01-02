@@ -4,18 +4,60 @@
  */
 package io.github.nikitasud.latentjam.smart.chain
 
+import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.nikitasud.latentjam.smart.MappedRowStore
 import io.github.nikitasud.latentjam.smart.RowStoreFactory
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/**
- * On ART, as the app runs it: anchors in mapped scratch stores and each block scored through the native kernel. The
- * penalty must be the old one-row-at-a-time scalar loop's, bit for bit.
- */
+/** Compare packed, mapped and portable paths bit for bit, as they run on ART. */
 class HubPenaltyDeviceTest {
+
+    @Test
+    fun packedHubMatchesOriginalKernelAcrossRaggedBlocksAndSampleBoundary() {
+        assumeTrue(Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a")
+        val original = BatchDotProducts { m, dim, q, offset, rows, count, out ->
+            AndroidBatchDotProducts.compute(m, dim, q, offset, rows, count, out)
+        }
+        val packed = object : BatchDotProducts {
+            override fun packedHub(dim: Int, candidates: Int, anchors: IntArray?, k: Int): PackedHub =
+                checkNotNull(AndroidBatchDotProducts.packedHub(dim, candidates, anchors, k))
+
+            override fun compute(
+                matrix: FloatArray, dim: Int, query: FloatArray, offset: Int,
+                rows: IntArray, count: Int, out: FloatArray,
+            ): Boolean = error("Packed kernel fell back during parity test")
+        }
+        val dim = SmartSnapshot.AUDIO_DIM
+        val rng = Random(9235)
+        for (n in listOf(798, 1024, 1025, 2047, 2048)) {
+            val rows = MatrixCentredRows(FloatArray(n * dim) { rng.nextFloat() - 0.5f }, dim)
+            val expected = SmartSnapshot.computeHubPenalty(rows, kernel = original)
+            val result = SmartSnapshot.computeHubPenalty(rows, kernel = packed)
+            assertArrayEquals("n=$n", expected.map(Float::toRawBits).toIntArray(), result.map(Float::toRawBits).toIntArray())
+        }
+    }
+
+    @Test
+    fun declinedPackedScoreRecoversTheOriginalAnchors() {
+        assumeTrue(Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a")
+        val refusing = object : BatchDotProducts by BatchDotProducts.Portable {
+            override fun packedHub(dim: Int, candidates: Int, anchors: IntArray?, k: Int): PackedHub {
+                val packed = checkNotNull(AndroidBatchDotProducts.packedHub(dim, candidates, anchors, k))
+                return object : PackedHub by packed {
+                    override fun score(rows: FloatArray, start: Int, count: Int, penalty: FloatArray): Boolean = false
+                }
+            }
+        }
+        val rng = Random(12345)
+        val rows = MatrixCentredRows(FloatArray(137 * 17) { rng.nextFloat() - 0.5f }, 17)
+        val expected = SmartSnapshot.computeHubPenalty(rows, anchorLimit = 21)
+        val result = SmartSnapshot.computeHubPenalty(rows, anchorLimit = 21, kernel = refusing)
+        assertArrayEquals(expected.map(Float::toRawBits).toIntArray(), result.map(Float::toRawBits).toIntArray())
+    }
 
     @Test
     fun nativeBlockedHubPenaltyMatchesTheScalarLoop() {
@@ -28,7 +70,9 @@ class HubPenaltyDeviceTest {
         val actual = SmartSnapshot.computeHubPenalty(
             MatrixCentredRows(matrix, dim),
             scratch = scratch,
-            kernel = AndroidBatchDotProducts,
+            kernel = BatchDotProducts { m, d, q, offset, rows, count, out ->
+                AndroidBatchDotProducts.compute(m, d, q, offset, rows, count, out)
+            },
         )
         assertArrayEquals(
             scalarHub(matrix, n, dim).map(Float::toRawBits).toIntArray(),

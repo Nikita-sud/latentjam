@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Small fixtures: reject stale models, modified artifacts and a stock ARM64 runtime packaged by mistake."""
+"""Reject modified compact runtime inputs or artifacts before publication."""
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
-from unittest.mock import patch
 
-sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("compact_release", Path(__file__).with_name("build_compact_release.py"))
 compact = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compact)
@@ -18,161 +17,150 @@ spec.loader.exec_module(compact)
 
 class CompactReleaseTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        (self.root / "gradle").mkdir()
-        (self.root / "gradle/libs.versions.toml").write_text('onnxruntime = "1.26.0"\n')
-        models = self.root / "androidApp/src/main/assets/ml"
-        models.mkdir(parents=True)
-        (models / "graph.onnx").write_bytes(b"model")
-        self.repo = self.root / "maven"
-        version = "1.26.0-latentjam-arm64"
-        self.candidate = self.repo / f"com/microsoft/onnxruntime/onnxruntime-android/{version}/onnxruntime-android-{version}.aar"
-        self.candidate.parent.mkdir(parents=True)
-        self.stock = self.root / "stock.aar"
-        self.stock_entries = {f"jni/{abi}/{lib}": b"stock" * 400 for abi in (*compact.ABIS, "x86")
-                              for lib in ("libonnxruntime.so", "libonnxruntime4j_jni.so")}
-        # The reduced AAR holds ARM64 only; the packaged APKs take every other ABI from the stock AAR.
-        self.reduced_entries = {"jni/arm64-v8a/libonnxruntime.so": b"reduced" * 100,
-                                "jni/arm64-v8a/libonnxruntime4j_jni.so": b"reduced-jni"}
-        self.packaged_entries = {**{k: v for k, v in self.stock_entries.items() if not k.startswith("jni/arm64-v8a/")},
-                                 **self.reduced_entries}
-        self.write_zip(self.stock, self.stock_entries)
-        self.write_zip(self.candidate, self.reduced_entries)
-        (self.root / "tools/runtime").mkdir(parents=True)
-        (self.root / "tools/runtime/onnxruntime-android-1.26.0.aar.sha256").write_text(compact.sha(self.stock) + "\n")
-        self.manifest = {"ort_version": "1.26.0", "candidate_version": version,
-                         "models": {"graph.onnx": compact.sha(models / "graph.onnx")},
-                         "candidate_aar_sha256": compact.sha(self.candidate), "custom_abis": ["arm64-v8a"],
-                         "native_bytes": {name: len(value) for name, value in self.reduced_entries.items()}}
-        self.save_manifest()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assets = self.root / "androidApp/src/main/assets/ml"
+        self.assets.mkdir(parents=True)
+        self.models = {}
+        for name in ("mnv4_audio.onnx", "text_encoder.onnx", "universal_semantic_head.onnx"):
+            (self.assets / name).write_text(name)
+            self.models[name] = compact.sha(self.assets / name)
+        self.pins = self.root / "tools/runtime/models.json"
+        self.pins.parent.mkdir(parents=True)
+        self.pins.write_text(json.dumps(self.models))
+        self.lock = self.root / "core/inference/rust/Cargo.lock"
+        self.lock.parent.mkdir(parents=True)
+        self.lock.write_text('version = 4\n[[package]]\nname = "lj-infer"\nversion = "1.0.0"\n')
+        self.native = {abi: {"sha256": hashlib.sha256(abi.encode()).hexdigest()} for abi in compact.ABIS}
+        self.apk = self.root / "app.apk"
 
-    @staticmethod
-    def write_zip(path, entries):
-        with zipfile.ZipFile(path, "w") as archive:
-            for name, value in entries.items():
-                archive.writestr(name, value)
+    def package(self, abi, *, binary=True, payload=None, extra=None):
+        with zipfile.ZipFile(self.apk, "w") as z:
+            for f in self.assets.glob("*.onnx"):
+                z.write(f, "assets/ml/" + f.name)
+            if binary:
+                z.writestr(f"lib/{abi}/liblj_infer.so", payload if payload is not None else abi)
+            if extra:
+                z.writestr(extra, "untrusted")
 
-    def save_manifest(self):
-        (self.repo / "manifest.json").write_text(json.dumps(self.manifest))
+    def verify(self, abi="arm64-v8a"):
+        compact.verify_runtime(self.apk, abi, self.native, self.models)
 
-    def validate(self):
-        return compact.validate_candidate(self.root, self.repo, self.stock)
-
-    def test_valid_input_and_exact_packaged_libraries(self):
-        checked = self.validate()
+    def test_split_abis_and_all_model_hashes(self):
+        self.assertEqual(self.models, compact.validate_candidate(self.root)["models"])
         for abi in compact.ABIS:
-            apk = self.root / f"{abi}.apk"
-            entries = {name.replace("jni/", "lib/", 1): value for name, value in self.packaged_entries.items()
-                       if name.startswith(f"jni/{abi}/")}
-            self.write_zip(apk, entries)
-            compact.verify_runtime(apk, abi, checked["native"])
+            self.package(abi)
+            self.verify(abi)
 
-    def test_packaging_stock_instead_of_checked_candidate_fails(self):
-        checked = self.validate()
-        apk = self.root / "wrong.apk"
-        self.write_zip(apk, {name.replace("jni/", "lib/", 1): value for name, value in self.stock_entries.items()
-                             if name.startswith("jni/arm64-v8a/")})
-        with self.assertRaisesRegex(ValueError, "Packaged ORT does not match"):
-            compact.verify_runtime(apk, "arm64-v8a", checked["native"])
+    def test_added_or_removed_model_fails_even_if_pin_list_was_edited(self):
+        for name in ("extra.onnx", "text_encoder.onnx"):
+            if name in self.models:
+                del self.models[name]
+                (self.assets / name).unlink()
+            else:
+                (self.assets / name).write_text("extra")
+                self.models[name] = compact.sha(self.assets / name)
+            self.pins.write_text(json.dumps(self.models))
+            with self.assertRaisesRegex(ValueError, "model set"):
+                compact.validate_candidate(self.root)
+            self.models.pop("extra.onnx", None)
+            (self.assets / "extra.onnx").unlink(missing_ok=True)
 
-    def test_removed_or_added_models_are_not_silently_accepted(self):
-        self.manifest["models"]["removed.onnx"] = "a" * 64
-        self.save_manifest()
-        with self.assertRaisesRegex(ValueError, "exact shipped model set"):
-            self.validate()
+    def test_modified_model_fails_before_build(self):
+        (self.assets / "text_encoder.onnx").write_text("other")
+        with self.assertRaisesRegex(ValueError, "hashes"):
+            compact.validate_candidate(self.root)
 
-    def test_modified_aar_fails_before_build(self):
-        self.candidate.write_bytes(self.candidate.read_bytes() + b"changed")
-        with self.assertRaisesRegex(ValueError, "differs from the manifest"):
-            self.validate()
+    def test_external_crate_is_rejected(self):
+        with self.lock.open("a") as stream:
+            stream.write('source = "registry+https://example.invalid/index"\n')
+        with self.assertRaisesRegex(ValueError, "in-tree Cargo"):
+            compact.validate_candidate(self.root)
 
-    def test_stock_runtime_masquerading_as_reduced_fails(self):
-        self.write_zip(self.candidate, {k: v for k, v in self.stock_entries.items() if k.startswith("jni/arm64-v8a/")})
-        self.manifest["candidate_aar_sha256"] = compact.sha(self.candidate)
-        self.save_manifest()
-        with self.assertRaisesRegex(ValueError, "not smaller than stock"):
-            self.validate()
+    def test_modified_packaged_engine_fails(self):
+        for abi in compact.ABIS:
+            self.package(abi, payload="other")
+            with self.assertRaisesRegex(ValueError, "differs from the local build"):
+                self.verify(abi)
 
-    def test_reduced_aar_must_hold_only_arm64(self):
-        self.reduced_entries["jni/x86_64/libonnxruntime.so"] = b"modified"
-        self.write_zip(self.candidate, self.reduced_entries)
-        self.manifest["candidate_aar_sha256"] = compact.sha(self.candidate)
-        self.save_manifest()
-        with self.assertRaisesRegex(ValueError, "exactly the ARM64 runtime"):
-            self.validate()
+    def test_modified_or_missing_packaged_model_fails(self):
+        text = self.assets / "text_encoder.onnx"
+        text.write_text("stale")
+        for _ in range(2):
+            self.package("arm64-v8a")
+            with self.assertRaisesRegex(ValueError, "Packaged model"):
+                self.verify()
+            text.unlink(missing_ok=True)
 
-    def test_stock_aar_must_match_its_pinned_hash(self):
-        self.write_zip(self.stock, {**self.stock_entries, "jni/x86_64/libonnxruntime.so": b"modified"})
-        with self.assertRaisesRegex(ValueError, "pinned hash"):
-            self.validate()
+    def test_missing_packaged_engine_fails(self):
+        self.package("arm64-v8a", binary=False, extra="lib/arm64-v8a/libljmap.so")
+        with self.assertRaisesRegex(ValueError, "Packaged engine"):
+            self.verify()
 
-    def test_other_abis_are_packaged_from_stock(self):
-        checked = self.validate()
-        apk = self.root / "x86_64.apk"
-        self.write_zip(apk, {"lib/x86_64/libonnxruntime.so": b"modified",
-                             "lib/x86_64/libonnxruntime4j_jni.so": self.stock_entries["jni/x86_64/libonnxruntime4j_jni.so"]})
-        with self.assertRaisesRegex(ValueError, "Packaged ORT does not match"):
-            compact.verify_runtime(apk, "x86_64", checked["native"])
-
-    def test_dirty_source_is_rejected_unless_explicitly_requested(self):
-        compact.validate_source({"status": ""})
-        with self.assertRaisesRegex(ValueError, "local changes"):
-            compact.validate_source({"status": "?? unexpected.py\n"})
-        compact.validate_source({"status": " M settings.gradle.kts\n"}, allow_dirty=True)
-
-    def test_missing_or_duplicate_packaged_runtime_fails(self):
-        checked = self.validate()
-        apk = self.root / "incomplete.apk"
-        self.write_zip(apk, {"lib/arm64-v8a/libonnxruntime.so": b"reduced" * 100})
-        with self.assertRaisesRegex(ValueError, "Packaged ORT does not match"):
-            compact.verify_runtime(apk, "arm64-v8a", checked["native"])
-        with zipfile.ZipFile(apk, "a") as archive:
-            import warnings
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", UserWarning)
-                archive.writestr("lib/arm64-v8a/libonnxruntime.so", b"second")
-        with self.assertRaisesRegex(ValueError, "Duplicate APK"):
-            compact.verify_runtime(apk, "arm64-v8a", checked["native"])
+    def test_duplicate_entries_fail(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            self.package("arm64-v8a", extra="lib/arm64-v8a/liblj_infer.so")
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.verify()
 
     def test_wrong_packaged_abi_fails(self):
-        checked = self.validate()
-        apk = self.root / "wrong-abi.apk"
-        self.write_zip(apk, {"lib/x86/libonnxruntime.so": b"wrong"})
+        self.package("x86_64")
         with self.assertRaisesRegex(ValueError, "Expected one"):
-            compact.verify_runtime(apk, "arm64-v8a", checked["native"])
+            self.verify()
+
+    def test_multiple_packaged_abis_fail(self):
+        self.package("arm64-v8a", extra="lib/x86_64/libljmap.so")
+        with self.assertRaisesRegex(ValueError, "Expected one"):
+            self.verify()
+
+    def test_dirty_source_must_be_explicit(self):
+        with self.assertRaisesRegex(ValueError, "local changes"):
+            compact.validate_source({"status": "M sample"})
+        compact.validate_source({"status": "M sample"}, allow_dirty=True)
+        compact.validate_source({"status": ""})
 
     def test_strip_tool_must_come_from_matching_ndk(self):
-        for name in ("audio-dsp", "map-native", "ort-ops"):
-            directory = self.root / "core" / name
-            directory.mkdir(parents=True)
-            (directory / "build.gradle.kts").write_text('ndkVersion = "28.2.13676358"')
-        ndk = self.root / "ndk"
-        tool = ndk / "bin/llvm-strip"
+        for module in ("audio-dsp", "map-native", "inference"):
+            gradle = self.root / "core" / module / "build.gradle.kts"
+            gradle.parent.mkdir(exist_ok=True)
+            gradle.write_text('ndkVersion = "28.2"')
+        tool = self.root / "ndk/bin/llvm-strip"
         tool.parent.mkdir(parents=True)
         tool.touch()
-        properties = ndk / "source.properties"
-        properties.write_text("Pkg.Revision = 27.0.0\n")
+        properties = self.root / "ndk/source.properties"
+        properties.write_text("Pkg.Revision = 27.1\n")
         with self.assertRaisesRegex(ValueError, "app's NDK"):
             compact.validate_strip_tool(self.root, tool)
-        properties.write_text("Pkg.Revision = 28.2.13676358\n")
-        self.assertEqual("28.2.13676358", compact.validate_strip_tool(self.root, tool))
+        properties.write_text("Pkg.Revision = 28.2\n")
+        self.assertEqual("28.2", compact.validate_strip_tool(self.root, tool))
+        gradle.write_text('ndkVersion = "27.1"')
+        with self.assertRaisesRegex(ValueError, "different NDK"):
+            compact.validate_strip_tool(self.root, tool)
 
-    def test_packaged_hash_uses_stripped_bytes_without_changing_aar(self):
-        before = compact.sha(self.candidate)
-        sources = self.validate()["sources"]
-        tool = self.root / "strip"
-        tool.write_bytes(b"strip fixture")
-        def strip(argv, **kwargs):
-            p = Path(argv[-1])
-            p.write_bytes(p.read_bytes() + b"stripped")
-        with patch.object(compact.subprocess, "check_output", return_value="fixture"), patch.object(compact.subprocess, "run", side_effect=strip):
-            result = compact.packaged_native(sources, tool)
-        self.assertEqual(before, compact.sha(self.candidate))
-        self.assertEqual(len(self.packaged_entries), len(result["commands"]))
-        for name, value in self.packaged_entries.items():
-            self.assertEqual(compact.hashlib.sha256(value + b"stripped").hexdigest(), result["native"][name]["sha256"])
+    def stripped(self, script):
+        tool = self.root / "llvm-strip"
+        tool.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo pinned; exit 0; fi\n' + script + '\n')
+        tool.chmod(0o755)
+        source = self.root / "core/inference/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib"
+        for abi in compact.ABIS:
+            binary = source / abi / "liblj_infer.so"
+            binary.parent.mkdir(parents=True)
+            binary.write_text(abi + "-debug")
+        result = compact.packaged_native(self.root, tool)["native"]
+        for abi in compact.ABIS:
+            self.assertEqual(abi + "-debug", (source / abi / "liblj_infer.so").read_text())
+        return result
+
+    def test_stripped_bytes_for_all_abis_and_originals_intact(self):
+        result = self.stripped('sed "s/-debug//" "$4" >"$3"')
+        for abi, info in result.items():
+            self.assertEqual(self.native[abi]["sha256"], info["sha256"])
+
+    def test_oversized_runtime_fails(self):
+        with self.assertRaisesRegex(ValueError, "no longer smaller"):
+            self.stripped('dd if=/dev/zero of="$3" bs=1 count=1 seek=11278567 2>/dev/null')
 
 
 if __name__ == "__main__":

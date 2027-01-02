@@ -28,6 +28,38 @@ import org.junit.Test
  */
 class AnalysisGoldenDeviceTest {
 
+    /** Exercise all formats even when one codec fails. Use the same seek positions as analysis. */
+    @Test
+    fun batchPcmMatchesFreshSeeks() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val files = File(context.filesDir, "corpus").listFiles().orEmpty()
+            .filter { it.isFile && it.name != "LICENSES.tsv" }.sortedBy { it.name }
+        assumeTrue("Missing test corpus", files.isNotEmpty())
+        val decoder = AndroidAudioDecoder(context)
+        val failures = mutableListOf<String>()
+        for (file in files) {
+            val uri = Uri.fromFile(file)
+            val starts = windowStartsMs(durationMs(file))
+            val stats = DecodeStageTimes()
+            val batch = decoder.decodeAnalysisWindows(
+                uri, starts, SAMPLE_RATE, WINDOW_SAMPLES, { false }, CodecBackoff(), stats,
+            )
+            var matched = 0
+            for (start in starts) {
+                val fresh = decoder.decodeWindowMono(uri, start, SAMPLE_RATE, WINDOW_SAMPLES, isCancelled = { false })
+                val cached = batch.getValue(start)
+                val ok = if (fresh is AudioDecodeResult.Success && cached is AudioDecodeResult.Success) {
+                    fresh.validSamples == cached.validSamples && fresh.waveform.contentEquals(cached.waveform)
+                } else {
+                    fresh::class == cached::class
+                }
+                if (ok) matched++ else failures += "${file.name}@$start"
+            }
+            println("LJ_WINDOWS file=${file.name} equal=$matched/${starts.size} opens=${stats.sourceOpens} desktop=${stats.desktopWindows}")
+        }
+        check(failures.isEmpty()) { "Different audio windows: $failures" }
+    }
+
     @Test
     fun corpusGoldens() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

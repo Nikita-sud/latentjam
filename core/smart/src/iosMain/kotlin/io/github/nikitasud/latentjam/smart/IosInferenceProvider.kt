@@ -7,8 +7,8 @@ package io.github.nikitasud.latentjam.smart
 /**
  * Native inference supplied by the thin Swift host.
  *
- * Keeping the bridge in the app target lets iOS use ONNX Runtime's supported Swift/Objective-C
- * distribution while the SMART engine remains ordinary Kotlin Multiplatform code. Every method is
+ * The Swift adapter owns the native lj-infer sessions. Kotlin and Swift share no
+ * native model pointers or tensor buffers beyond a call. Every method is
  * synchronous because the engine already serializes model work on a background dispatcher.
  */
 public interface IosInferenceProvider {
@@ -20,7 +20,7 @@ public interface IosInferenceProvider {
      * Three-window pooled audio embedding for a local file URL/path.
      *
      * Native code returns a typed result so deterministic media failures can be remembered while
-     * temporary file/decoder/ORT failures stay retryable. [IosAudioEmbeddingStatus.SUCCESS]
+     * temporary file/decoder/inference failures stay retryable. [IosAudioEmbeddingStatus.SUCCESS]
      * requires a non-null [IosAudioEmbeddingResult.embedding].
      *
      * With a [gate], native code holds it around the model load and each window's inference (never decoding), and

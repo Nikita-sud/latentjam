@@ -1,0 +1,521 @@
+--- a/src/ops/q4.rs
++++ b/src/ops/q4.rs
+@@ -67,7 +67,8 @@ struct Unpacked {
+     packed: Option<PackedB>,
+ }
+ 
+-/// The node's weights: the packed blob, decoded on first use for the K that arrives.
++/// The node's weights. Little-endian I8MM expands B32 panels during model loading.
++/// Remaining paths keep the original blob for decoding on first use.
+ #[derive(Debug)]
+ pub(crate) struct Prepared {
+     n: usize,
+@@ -77,6 +78,7 @@ pub(crate) struct Prepared {
+     /// The weights suit `super::neon32::b32`.
+     #[cfg(target_arch = "arm")]
+     neon32: bool,
++    source_bytes: usize,
+ }
+ 
+ impl Prepared {
+@@ -84,17 +86,30 @@ impl Prepared {
+         let Data::U8(b) = &w.data else {
+             return Err(Error::Invalid("Q4Conv1x1 weights must be uint8".into()));
+         };
++        #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
++        let expanded = false;
++        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
++        let expanded = block == 32 && n > 0 && n % NR == 0 && super::simd::features().i8mm;
++        let blob = if expanded {
++            expand_b32(b, n)?
++        } else {
++            b.clone()
++        };
+         Ok(Prepared {
+             n,
+             block,
+             #[cfg(target_arch = "arm")]
+             neon32: block == GROUP && super::neon32::b32_scales_ok(b, n),
+-            blob: b.clone(),
++            blob,
++            source_bytes: b.len(),
+             cache: Mutex::new(None),
+         })
+     }
+ 
+     fn unpacked(&self, k: usize) -> Result<Arc<Unpacked>> {
++        if self.source_bytes != self.blob.len() {
++            return rt("Q4Conv1x1: expected native I8MM B32 dispatch");
++        }
+         let mut c = self
+             .cache
+             .lock()
+@@ -500,30 +515,79 @@ fn blocks_body(u: &Unpacked, x: &[u8], m: usize, n: usize, p: &Params, y: &mut [
+     }
+ }
+ 
++/// Convert once from KleidiAI B32 to the 4x8 I8MM kernel's layout. Each
++/// 144-byte group becomes 256 signed bytes and four adjacent f32x4 scales.
++/// A scale pair (a,b) is duplicated to match [r0c0, r0c1, r1c0, r1c1].
++/// The last 64 bytes of zero-point corrections and biases remain unchanged.
++/// Padding belongs to the serialized group, independent of the runtime K.
++fn expand_b32(w: &[u8], n: usize) -> Result<Vec<u8>> {
++    let panels = n / NR;
++    let stride = w.len() / panels;
++    if w.len() % panels != 0 || stride <= 64 || (stride - 64) % 144 != 0 {
++        return Err(Error::Invalid(
++            "Q4Conv1x1: invalid packed B32 length".into(),
++        ));
++    }
++    let groups = (stride - 64) / 144;
++    let mut out = vec![0u8; panels * (groups * 320 + 64)];
++    for (src, dst) in w
++        .chunks_exact(stride)
++        .zip(out.chunks_exact_mut(groups * 320 + 64))
++    {
++        for (g, b) in src[..groups * 144]
++            .chunks_exact(144)
++            .zip(dst[..groups * 320].chunks_exact_mut(320))
++        {
++            for (part, expanded) in g[..128]
++                .chunks_exact(64)
++                .zip(b[..256].chunks_exact_mut(128))
++            {
++                for i in 0..64 {
++                    expanded[i] = ((part[i] << 4) as i8 >> 4) as u8;
++                    expanded[i + 64] = (part[i] as i8 >> 4) as u8;
++                }
++            }
++            for (pair, scale) in g[128..].chunks_exact(4).zip(b[256..].chunks_exact_mut(16)) {
++                scale[2..4].copy_from_slice(&pair[..2]);
++                scale[6..8].copy_from_slice(&pair[2..]);
++                scale.copy_within(..8, 8);
++            }
++        }
++        dst[groups * 320..].copy_from_slice(&src[groups * 144..]);
++    }
++    Ok(out)
++}
++
+ #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+ #[target_feature(enable = "neon,i8mm")]
+ unsafe fn b32_i8mm(w: &[u8], x: &[u8], k: usize, n: usize, p: &Params, y: &mut [u8]) {
+-    b32_neon::<true, false>(w, x, k, n, p, y)
++    // Each full tile reuses a packed 8-column panel over three pairs
++    // of positions. Use only complete tiles to avoid padded work and stores.
++    if (y.len() / n) % 6 == 0 {
++        b32_neon::<true, false, 6>(w, x, k, n, p, y)
++    } else {
++        b32_neon::<true, false, 4>(w, x, k, n, p, y)
++    }
+ }
+ 
+ #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+ #[target_feature(enable = "neon,dotprod")]
+ unsafe fn b32_sdot(w: &[u8], x: &[u8], k: usize, n: usize, p: &Params, y: &mut [u8]) {
+-    b32_neon::<false, true>(w, x, k, n, p, y)
++    b32_neon::<false, true, 4>(w, x, k, n, p, y)
+ }
+ 
+ #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+ #[target_feature(enable = "neon")]
+ unsafe fn b32_plain_neon(w: &[u8], x: &[u8], k: usize, n: usize, p: &Params, y: &mut [u8]) {
+-    b32_neon::<false, false>(w, x, k, n, p, y)
++    b32_neon::<false, false, 4>(w, x, k, n, p, y)
+ }
+ 
+-/// B32 uses native 4x8 I8MM, SDOT or baseline NEON panels. Four input rows are interleaved once
++/// B32 uses 6x8 or 4x8 I8MM and 4x8 SDOT or plain NEON. Interleave MR rows once
+ /// per tile. Each group of 32 has its own bfloat16 scale: keep its exact
+ /// integer dot product separate until the ordered f32 mul_add.
+ #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+ #[inline(always)]
+-unsafe fn b32_neon<const MM: bool, const DOT: bool>(
++unsafe fn b32_neon<const MM: bool, const DOT: bool, const MR: usize>(
+     w: &[u8],
+     x: &[u8],
+     k: usize,
+@@ -533,30 +597,33 @@ unsafe fn b32_neon<const MM: bool, const DOT: bool>(
+ ) {
+     use std::arch::aarch64::*;
+     let m = y.len() / n;
++    assert!(MR == 4 || (MM && MR == 6 && m % 6 == 0));
+     let groups = k.div_ceil(GROUP);
+     let kp = groups * GROUP;
+-    let stride = groups * 144 + 64;
++    let stride = groups * (if MM { 320 } else { 144 }) + 64;
+     assert!(n % 8 == 0 && y.len() == m * n && x.len() == m * k && w.len() == (n / 8) * stride);
+-    let mut rows = vec![128u8; 4 * kp];
+-    let mut panel = vec![vdupq_n_s8(0); groups * 8];
++    let mut rows = vec![128u8; MR * kp];
++    let mut panel = vec![vdupq_n_s8(0); groups * (2 * MR)];
+     let sign = vdupq_n_u8(128);
+-    for r in (0..m).step_by(4) {
+-        let nr = 4.min(m - r);
++    for r in (0..m).step_by(MR) {
++        let nr = if MR == 6 { 6 } else { 4.min(m - r) };
+         // Pad the last input group with activation zero (x - 128).
+         for t in 0..nr {
+             rows[t * kp..t * kp + k].copy_from_slice(&x[(r + t) * k..(r + t + 1) * k]);
+         }
+-        // SAFETY: rows has 4*kp bytes, panel 8 vectors per group.
++        // SAFETY: MR is 4 or 6. Each group contains 2*MR vectors.
+         for g in 0..groups {
+-            for rp in 0..2 {
++            for rp in 0..MR / 2 {
+                 let a = rows.as_ptr().add(2 * rp * kp + 32 * g);
+                 let b = a.add(kp);
+                 for j in 0..2 {
+                     let aa = vreinterpretq_s64_u8(veorq_u8(vld1q_u8(a.add(16 * j)), sign));
+                     let bb = vreinterpretq_s64_u8(veorq_u8(vld1q_u8(b.add(16 * j)), sign));
+                     if MM {
+-                        panel[g * 8 + 4 * j + rp] = vreinterpretq_s8_s64(vzip1q_s64(aa, bb));
+-                        panel[g * 8 + 4 * j + 2 + rp] = vreinterpretq_s8_s64(vzip2q_s64(aa, bb));
++                        panel[g * (2 * MR) + MR * j + rp] =
++                            vreinterpretq_s8_s64(vzip1q_s64(aa, bb));
++                        panel[g * (2 * MR) + MR * j + MR / 2 + rp] =
++                            vreinterpretq_s8_s64(vzip2q_s64(aa, bb));
+                     } else {
+                         panel[g * 8 + 2 * rp + 4 * j] = vreinterpretq_s8_s64(aa);
+                         panel[g * 8 + 2 * rp + 4 * j + 1] = vreinterpretq_s8_s64(bb);
+@@ -565,40 +632,47 @@ unsafe fn b32_neon<const MM: bool, const DOT: bool>(
+             }
+         }
+         for c in (0..n).step_by(8) {
+-            // SAFETY: n/8 complete weight panels. Per group 128 packed
+-            // bytes and 16 bf16 bytes, followed by 32+32 bytes per panel.
++            // SAFETY: n/8 complete panels. Each group has either 320 expanded
++            // bytes or 144 packed bytes. Each panel ends with another 64 bytes.
+             let mut wp = w.as_ptr().add(c / 8 * stride);
+-            let mut sums = [[vdupq_n_f32(0.); 2]; 4];
+-            for block in panel.chunks_exact(8) {
+-                let bf = vreinterpretq_u16_u8(vld1q_u8(wp.add(128)));
+-                let scales = [
+-                    vreinterpretq_f32_u32(vshll_n_u16::<16>(vget_low_u16(bf))),
+-                    vreinterpretq_f32_u32(vshll_n_u16::<16>(vget_high_u16(bf))),
+-                ];
++            let mut sums = [[vdupq_n_f32(0.); 2]; MR];
++            for block in panel.chunks_exact(2 * MR) {
+                 if MM {
+-                    let mut dots = [[vdupq_n_s32(0); 4]; 2];
++                    let mut dots = [[vdupq_n_s32(0); 4]; 3];
+                     for seg in 0..2 {
+-                        for pair in 0..4 {
+-                            let bytes = vreinterpretq_s8_u8(vld1q_u8(wp.add(64 * seg + 16 * pair)));
+-                            let lo = vshrq_n_s8::<4>(vshlq_n_s8::<4>(bytes));
+-                            let hi = vshrq_n_s8::<4>(bytes);
+-                            for rp in 0..2 {
+-                                let a = igemm::smmla(dots[rp][pair], block[2 * seg + rp], lo);
+-                                dots[rp][pair] = igemm::smmla(a, block[4 + 2 * seg + rp], hi);
++                        for high in 0..2 {
++                            for pair in 0..4 {
++                                let b = vreinterpretq_s8_u8(vld1q_u8(
++                                    wp.add(128 * seg + 64 * high + 16 * pair),
++                                ));
++                                for rp in 0..MR / 2 {
++                                    dots[rp][pair] = igemm::smmla(
++                                        dots[rp][pair],
++                                        block[MR * high + (MR / 2) * seg + rp],
++                                        b,
++                                    );
++                                }
+                             }
+                         }
+                     }
+-                    for rp in 0..2 {
+-                        for cp in 0..2 {
+-                            let l = vreinterpretq_s64_s32(dots[rp][cp * 2]);
+-                            let h = vreinterpretq_s64_s32(dots[rp][cp * 2 + 1]);
+-                            let u = vcvtq_f32_s32(vreinterpretq_s32_s64(vzip1q_s64(l, h)));
+-                            let v = vcvtq_f32_s32(vreinterpretq_s32_s64(vzip2q_s64(l, h)));
+-                            sums[rp * 2][cp] = vfmaq_f32(sums[rp * 2][cp], u, scales[cp]);
+-                            sums[rp * 2 + 1][cp] = vfmaq_f32(sums[rp * 2 + 1][cp], v, scales[cp]);
++                    // Keep the native 2x2 order for all groups. Each lane still
++                    // uses exactly one f32 FMA per group in ascending group order.
++                    for cp in 0..2 {
++                        let s0 = vreinterpretq_f32_u8(vld1q_u8(wp.add(256 + 32 * cp)));
++                        let s1 = vreinterpretq_f32_u8(vld1q_u8(wp.add(272 + 32 * cp)));
++                        for rp in 0..MR / 2 {
++                            let a = vcvtq_f32_s32(dots[rp][cp * 2]);
++                            let b = vcvtq_f32_s32(dots[rp][cp * 2 + 1]);
++                            sums[rp * 2][cp] = vfmaq_f32(sums[rp * 2][cp], a, s0);
++                            sums[rp * 2 + 1][cp] = vfmaq_f32(sums[rp * 2 + 1][cp], b, s1);
+                         }
+                     }
+                 } else {
++                    let bf = vreinterpretq_u16_u8(vld1q_u8(wp.add(128)));
++                    let scales = [
++                        vreinterpretq_f32_u32(vshll_n_u16::<16>(vget_low_u16(bf))),
++                        vreinterpretq_f32_u32(vshll_n_u16::<16>(vget_high_u16(bf))),
++                    ];
+                     // Reorder pairs of eight-byte channel rows into four channels of
+                     // four coefficients for SDOT. k + 16 shares the high nibble.
+                     let mut dots = [[vdupq_n_s32(0); 2]; 4];
+@@ -647,7 +721,17 @@ unsafe fn b32_neon<const MM: bool, const DOT: bool>(
+                         }
+                     }
+                 }
+-                wp = wp.add(144);
++                wp = wp.add(if MM { 320 } else { 144 });
++            }
++            if MM {
++                for rp in 0..MR / 2 {
++                    for cp in 0..2 {
++                        let a = vreinterpretq_s64_f32(sums[rp * 2][cp]);
++                        let b = vreinterpretq_s64_f32(sums[rp * 2 + 1][cp]);
++                        sums[rp * 2][cp] = vreinterpretq_f32_s64(vzip1q_s64(a, b));
++                        sums[rp * 2 + 1][cp] = vreinterpretq_f32_s64(vzip2q_s64(a, b));
++                    }
++                }
+             }
+             for t in 0..nr {
+                 let mut q = [vdupq_n_s32(0); 2];
+@@ -692,7 +776,7 @@ pub(crate) fn run(
+         Some(&k) if k > 0 => k,
+         _ => return rt("Q4Conv1x1: X needs a channel axis"),
+     };
+-    if p.blob.len() != weight_bytes(p.n, k, p.block) {
++    if p.source_bytes != weight_bytes(p.n, k, p.block) {
+         return rt("Q4Conv1x1: W does not match n, block and the channels of X");
+     }
+     let xs = match single(xs, "x_scale")? {
+@@ -745,7 +829,7 @@ pub(crate) fn run(
+         let cpu = super::simd::features();
+         if cpu.neon {
+             let kernel = if cpu.i8mm {
+-                b32_i8mm
++                b32_next
+             } else if cpu.dotprod {
+                 b32_sdot
+             } else {
+@@ -991,6 +1075,18 @@ mod tests {
+             (4, 33, 32),
+             (5, 48, 64),
+             (6, 64, 16),
++            (6, 1, 8),
++            (12, 33, 24),
++            (18, 80, 32),
++            (24, 160, 48),
++            (8, 48, 24),
++            (12, 80, 16),
++            (12, 96, 16),
++            (8, 128, 64),
++            (6, 240, 16),
++            (8, 256, 8),
++            (12, 320, 40),
++            (8, 512, 16),
+             (7, 65, 24),
+             (63, 128, 8),
+             (65, 96, 128),
+@@ -999,7 +1095,7 @@ mod tests {
+         ] {
+             let mut l = random_layer(GROUP, m, k, n, &mut rng);
+             let weights = prepared(&l);
+-            let u = weights.unpacked(k).unwrap();
++            let u = unpack_blocks(&l.w, n, k);
+             for (xz, yz) in [(0, 255), (127, 128), (255, 0), (37, 120)] {
+                 for xs in [l.xs, 0., 1e-6, 1e6] {
+                     for ys in [l.ys, l.ys * 64., l.ys / 64.] {
+@@ -1021,7 +1117,7 @@ mod tests {
+                         }
+                         if crate::features().i8mm {
+                             got.fill(2);
+-                            unsafe { b32_i8mm(&l.w, &l.x, k, n, &p, &mut got) };
++                            unsafe { b32_next(&weights.blob, &l.x, k, n, &p, &mut got) };
+                         }
+                         assert_eq!(
+                             want, got,
+@@ -1059,7 +1155,16 @@ mod tests {
+         }
+         if crate::features().i8mm {
+             got.fill(0);
+-            unsafe { b32_i8mm(&weights, &[128; 32], 32, 8, &p, &mut got) };
++            unsafe {
++                b32_i8mm(
++                    &expand_b32(&weights, 8).unwrap(),
++                    &[128; 32],
++                    32,
++                    8,
++                    &p,
++                    &mut got,
++                )
++            };
+         }
+         assert_eq!(got, [0, 0, 126, 128, 128, 130, 254, 255]);
+     }
+@@ -1185,7 +1290,7 @@ mod tests {
+         let mut rng = Mt::new(11);
+         for (m, k, n) in [(9, 16, 8), (5, 48, 24), (3, 33, 9), (2, 960, 64)] {
+             let l = random_layer(GROUP, m, k, n, &mut rng);
+-            let u = prepared(&l).unpacked(k).unwrap();
++            let u = unpack_blocks(&l.w, n, k);
+             // the output scale of the layer, then coarser and finer ones (halves, the clamp)
+             for ys in [l.ys, l.ys * 64.0, l.ys / 64.0] {
+                 let p = Params {
+@@ -1247,6 +1352,14 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn expanded_b32_rejects_truncated_panels() {
++        for len in [0, 64, 207, 209, 327, 417] {
++            assert!(expand_b32(&vec![0; len], 16).is_err());
++        }
++        assert_eq!(expand_b32(&[0; 416], 16).unwrap().len(), 768);
++    }
++
+     #[test]
+     fn cache_is_keyed_on_k() {
+         let mut rng = Mt::new(7);
+@@ -1257,23 +1370,11 @@ mod tests {
+             // One node, two Ks of the same packed size: the decode must follow K.
+             let p = prepared(&narrow);
+             check(&p, &narrow, "K 48 first");
+-            let p2 = Prepared {
+-                n: 64,
+-                block,
+-                #[cfg(target_arch = "arm")]
+-                neon32: p.neon32,
+-                blob: wide.w.clone(),
+-                cache: Mutex::new(p.cache.lock().unwrap().clone()),
+-            };
++            let p2 = prepared(&wide);
++            *p2.cache.lock().unwrap() = p.cache.lock().unwrap().clone();
+             check(&p2, &wide, "K 64 after 48");
+-            let p3 = Prepared {
+-                n: 64,
+-                block,
+-                #[cfg(target_arch = "arm")]
+-                neon32: p.neon32,
+-                blob: narrow.w.clone(),
+-                cache: Mutex::new(p2.cache.lock().unwrap().clone()),
+-            };
++            let p3 = prepared(&narrow);
++            *p3.cache.lock().unwrap() = p2.cache.lock().unwrap().clone();
+             check(&p3, &narrow, "K 48 again");
+         }
+     }
+@@ -1344,3 +1445,123 @@ mod tests {
+         assert!(run(&p, &x96, &f(0.02), &b(1), &f(1.0), &b(1), &mut ctx).is_err());
+     }
+ }
++
++// Copyright (c) 2026 LatentJam Project
++// SPDX-License-Identifier: Apache-2.0
++
++// Specializations for complete 4/6-row tiles and full 16-byte segments.
++// The only partial group considered here has 16 live inputs and 16 zeros.
++#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
++#[target_feature(enable = "neon,i8mm")]
++#[inline(never)]
++unsafe fn b32_direct<const R: usize, const G: usize, const HALF: bool, const Y0: bool>(
++    w: &[u8],
++    x: &[u8],
++    k: usize,
++    n: usize,
++    p: &Params,
++    y: &mut [u8],
++) {
++    use std::arch::aarch64::*;
++    let groups = if G > 0 { G } else { k.div_ceil(32) };
++    let stride = groups * 320 + 64;
++    let m = y.len() / n;
++    assert!(k > 0 && k % 16 == 0 && k.div_ceil(32) == groups && HALF == (k % 32 == 16));
++    assert!(R == 4 || R == 6);
++    assert!(m % R == 0 && n % 8 == 0 && w.len() == n / 8 * stride);
++    assert!(y.len() == m * n && x.len() == m * k && (0..=255).contains(&p.yz));
++    assert!(!Y0 || p.yz == 0);
++    let mut panel = vec![vdupq_n_s8(0); groups * (2 * R)];
++    let sign = vdupq_n_u8(128);
++    for r in (0..m).step_by(R) {
++        // SAFETY: k contains complete 16-byte segments. All R rows are in x.
++        for j in 0..k / 16 {
++            for rp in 0..R / 2 {
++                let a = x.as_ptr().add((r + rp * 2) * k + 16 * j);
++                let l = vreinterpretq_s64_u8(veorq_u8(vld1q_u8(a), sign));
++                let h = vreinterpretq_s64_u8(veorq_u8(vld1q_u8(a.add(k)), sign));
++                panel[j * R + rp] = vreinterpretq_s8_s64(vzip1q_s64(l, h));
++                panel[j * R + rp + R / 2] = vreinterpretq_s8_s64(vzip2q_s64(l, h));
++            }
++        }
++        for c in (0..n).step_by(8) {
++            // SAFETY: the validated stride covers every group and the final 64 bytes.
++            let mut wp = w.as_ptr().add(c / 8 * stride);
++            let mut sums = [[vdupq_n_f32(0.); 4]; 3];
++            for g in 0..groups {
++                let mut dots = [[vdupq_n_s32(0); 4]; 3];
++                let block = panel.as_ptr().add(g * (2 * R));
++                for seg in 0..2 {
++                    for high in 0..2 {
++                        if HALF && g + 1 == groups && high == 1 {
++                            continue;
++                        }
++                        for pair in 0..4 {
++                            let b = vreinterpretq_s8_u8(vld1q_u8(
++                                wp.add(128 * seg + 64 * high + 16 * pair),
++                            ));
++                            for rp in 0..R / 2 {
++                                let a = *block.add(R * high + (R / 2) * seg + rp);
++                                dots[rp][pair] = igemm::smmla(dots[rp][pair], a, b);
++                            }
++                        }
++                    }
++                }
++                for pair in 0..4 {
++                    let scale = vreinterpretq_f32_u8(vld1q_u8(wp.add(256 + 16 * pair)));
++                    for rp in 0..R / 2 {
++                        let a = vcvtq_f32_s32(dots[rp][pair]);
++                        sums[rp][pair] = vfmaq_f32(sums[rp][pair], a, scale);
++                    }
++                }
++                wp = wp.add(320);
++            }
++            for rp in 0..R / 2 {
++                let mut q = [[vdupq_n_s32(0); 2]; 2];
++                for half in 0..2 {
++                    let z = vreinterpretq_f32_u8(vld1q_u8(wp.add(16 * half)));
++                    let b = vreinterpretq_f32_u8(vld1q_u8(wp.add(32 + 16 * half)));
++                    let l = vreinterpretq_s64_f32(sums[rp][2 * half]);
++                    let h = vreinterpretq_s64_f32(sums[rp][2 * half + 1]);
++                    let rows = [vzip1q_s64(l, h), vzip2q_s64(l, h)];
++                    for t in 0..2 {
++                        let s = vreinterpretq_f32_s64(rows[t]);
++                        let a = vfmaq_n_f32(s, z, (128 - p.xz) as f32);
++                        let v = vaddq_f32(vmulq_n_f32(a, p.xs), b);
++                        q[t][half] = vcvtnq_s32_f32(vmulq_n_f32(v, p.inverse));
++                    }
++                }
++                for t in 0..2 {
++                    // Saturating first to i16 is exact after the final [0,255] clamp:
++                    // even -32768 + 255 < 0 and 32767 + 0 > 255.
++                    let s = vcombine_s16(vqmovn_s32(q[t][0]), vqmovn_s32(q[t][1]));
++                    let b = if Y0 {
++                        vqmovn_u16(vcombine_u16(vqmovun_s32(q[t][0]), vqmovun_s32(q[t][1])))
++                    } else {
++                        vqmovun_s16(vqaddq_s16(s, vdupq_n_s16(p.yz as i16)))
++                    };
++                    vst1_u8(y.as_mut_ptr().add((r + rp * 2 + t) * n + c), b);
++                }
++            }
++        }
++    }
++}
++
++#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
++#[target_feature(enable = "neon,i8mm")]
++unsafe fn b32_next(w: &[u8], x: &[u8], k: usize, n: usize, p: &Params, y: &mut [u8]) {
++    let m = y.len() / n;
++    match (k, m % 6, m % 4, p.yz) {
++        (48, _, 0, 0) => b32_direct::<4, 2, true, true>(w, x, k, n, p, y),
++        (80, _, 0, 0) => b32_direct::<4, 3, true, true>(w, x, k, n, p, y),
++        (80, _, 0, _) => b32_direct::<4, 3, true, false>(w, x, k, n, p, y),
++        (240, 0, _, _) => b32_direct::<6, 8, true, false>(w, x, k, n, p, y),
++        (96, _, 0, _) => b32_direct::<4, 3, false, false>(w, x, k, n, p, y),
++        (128, _, 0, _) => b32_direct::<4, 4, false, false>(w, x, k, n, p, y),
++        (160, 0, _, 0) => b32_direct::<6, 5, false, true>(w, x, k, n, p, y),
++        (256, _, 0, 0) => b32_direct::<4, 8, false, true>(w, x, k, n, p, y),
++        (320, _, 0, _) => b32_direct::<4, 10, false, false>(w, x, k, n, p, y),
++        (512, _, 0, _) => b32_direct::<4, 16, false, false>(w, x, k, n, p, y),
++        _ => b32_i8mm(w, x, k, n, p, y),
++    }
++}

@@ -4,11 +4,14 @@ Copyright (c) 2026 LatentJam Project
 Licensed under the Apache License, Version 2.0.
 See the LICENSE file in the root of this repository.
 
-This source tree is original work, written from scratch under the Apache
-License, Version 2.0, except the third-party sources vendored under
-core/ort-ops/src/main/cpp/vendor/: kernels from Arm KleidiAI (Apache-2.0,
-Copyright 2024-2026 Arm Limited and/or its affiliates) and ONNX Runtime's C API
-headers (MIT, Copyright (c) Microsoft Corporation), each with its licence.
+The inference engine under core/inference uses LatentJam's own
+lj-infer implementation, licensed under the Apache License, Version 2.0.
+Some of its math functions follow ONNX Runtime's MLAS kernels (MIT, Copyright
+(c) Microsoft Corporation) and Julien Pommier's sse_mathfun.h (zlib licence).
+Both notices are in the LICENSE-MODEL.txt file distributed with the models.
+
+Third-party code elsewhere in the project retains the notices and
+licences distributed with the corresponding source trees.
 
 Apple's ALAC (Apple Lossless) decoder is vendored under
 core/audio-dsp/src/main/cpp/vendor/alac/ (Apache-2.0, Copyright (c) 2011 Apple
@@ -17,4 +20,14 @@ Inc.), with two marked fixes listed in its README.md.
 The ML model weights under androidApp/src/main/assets/ml/ and iosApp/iosApp/ml/
 are distributed under permissive licences. See the LICENSE-MODEL.txt file
 alongside them for the per-file grants and required third-party attributions,
-including the ONNX Runtime licence used by both platform packages.
+including the native Map library notices for both platform packages.
+
+The Android analysis accelerator under core/audio-dsp/desktop-codecs/
+also contains a Rust port of the Apple Lossless Audio Codec (Copyright
+(c) 2011 Apple Inc., Apache-2.0) and a Rust port of the libopus 1.3.1
+decoder (BSD 3-Clause). See vendor/lj-codec-opus/COPYING.libopus within
+that directory. The Android package includes the libopus notice in
+assets/LICENSE-libopus.txt.
+
+The native libraries of both apps link the Rust standard library (Copyright
+(c) The Rust Project Contributors), used under the Apache License, Version 2.0.

@@ -26,27 +26,47 @@ Text queries for audio search
 
 The query projection and bilingual concept directions were fitted using
 CLAP2-L and PE-AV Large on the music training split credited below. They
-use the existing text and S384-C QAT audio encoders. No listener queries,
+were fitted to the text encoder and to S384-C, an earlier audio encoder,
+then adapted to fp_window using a ridge map fitted only on 7,610 non-empty training
+windows from the same credited records. It transforms 129 output rows
+of linear384.f16 and the 235 directions in words.ljq. The 32 title
+directions were rebuilt from the adapted dictionary and calibrated
+using 5,121 music training windows. No listener queries,
 audio, playlists or ratings were used to train the projection.
 
 Audio encoder and semantic routing head
 ---------------------------------------
 
-mnv4_audio.onnx is LatentJam S384-C with quantization-aware training
-(QAT). A signed 384-wide MobileNetV4 student processes 10 seconds of mono
-PCM at 32 kHz. Starting from step 62,500, we used the frozen FP32 student
-as the target for 6,000 updates with 4-bit projection weights and 2,000
-more with quantized activations and INT8 weights in the other convolutions.
-The mobile export uses 45 LatentJam Q4Conv1x1 projections in blocks of
-32 weights and 97 learned activation ranges. The fixed waveform frontend
-is shared with A0. The original S384-C encoder was distilled from
-EfficientAT MN10, Meta PE-AV Large and LAION CLAP2-L. See also
+mnv4_audio.onnx is LatentJam's fp_window encoder, a 384-dimensional
+MobileNetV4 for 10 seconds of mono PCM at 32 kHz. The student started
+from random weights. Its acoustic branch used EfficientAT MN10 as the
+teacher. The detached mobile projection used MN10 and hybrid targets
+with interpolated contributions from Meta PE-AV Large and LAION CLAP2-L.
+We took the step 48,000 checkpoint and recomputed running statistics
+for 78 BatchNorm layers on 960 unaugmented training windows (768 music,
+192 sounds). No extra recordings were added. The calibrated FP32 model
+served as a frozen target for quantization-aware training: 6,000
+weight-quantization updates and 1,500 further updates with quantized
+activations and INT8 in the other convolutions.
+The graph uses 45 Q4Conv1x1 projections in blocks of 32 weights, 32 INT8
+convolutions and 97 activation ranges. The fixed waveform frontend was
+rewritten after training, without changing any trained weight: Gather
+forms the overlapping frames, the second Fourier transform omits a pair
+of columns with zero mel support, and index tables and sparse rows
+reconstruct the filter coefficients.
+SHA-256 before the frontend was rewritten
+51495f038b655def584631455fee44d39217d44e9eb61b77f4dadb8141439795
+SHA-256 of mnv4_audio.onnx
+b85a799c987a6938b9cf75484002e5cf7d945b2e92df638875b9853d238227ce
+The teacher networks are not part of this graph. The model
+cards for PE-AV Large and CLAP2-L specify Apache-2.0.
 https://huggingface.co/facebook/pe-av-large
 https://huggingface.co/laion/clap2-large-audioxl-s1B
 
 universal_semantic_head.onnx is a separate 27-score logistic head fitted
 on the earlier S384-C B32 export (s384-c62500-b32-v1) and reused unchanged
-with the QAT encoder. Targets use direct EfficientAT MN10 scores
+with fp_window. Its calibration may differ there.
+Targets use direct EfficientAT MN10 scores
 and FMA genre metadata. The sound-effects classifier uses catalog type
 and selected high-confidence MN10 labels. The scores guide routing and
 energy ranking. A0 and its semantic head were evaluation references only.
@@ -55,8 +75,31 @@ The training pipeline used no listener library, private ratings or queues.
 The adjacent training-credits.tsv lists the public recording sources,
 attributions, licence links and processing for 5,051 training records.
 These include Kevin MacLeod (incompetech.com), OpenGameArt contributors
-(https://opengameart.org/) and Freesound contributors in FUSS and
-RealDESED. Free Music Archive metadata is from Michaël Defferrard,
+(https://opengameart.org/) and Free Music Archive contributors.
+
+The sound subset contains 1,401 CC0 Freesound recordings from the
+FUSS source archive and 1,088 RealDESED recordings marked CC0 in the
+per-file metadata. We selected clips, converted them to 32 kHz mono
+and used 10-second excerpts or zero padding as detailed in the TSV.
+
+FUSS, Scott Wisdom, Hakan Erdogan, Dan Ellis and John R. Hershey
+(Google Research) and contributors. The curated dataset is CC BY 4.0.
+Scott Wisdom et al., What's All the FUSS About Free Universal Sound
+Separation Data? ICASSP 2021. FUSS used FSD50K labels (CC BY 4.0).
+Eduardo Fonseca et al., Freesound Datasets: A Platform for the Creation
+of Open Audio Datasets, ISMIR 2017.
+https://annotator.freesound.org/fsd/
+https://zenodo.org/records/4012661
+https://github.com/google-research/sound-separation/tree/master/datasets/fuss/FUSS_license_doc
+
+RealDESED, Florian Schmid, Paul Primus, Alexander Fichtinger, Tara
+Jadidi, Tobias Morocutti and Gerhard Widmer. Per-file terms apply to
+recordings and their associated metadata. Other metadata and annotations
+are CC BY 4.0.
+https://zenodo.org/records/20056072
+https://github.com/fschmid56/RealDESED#license
+
+Free Music Archive metadata is from Michaël Defferrard,
 Kirell Benzi, Pierre Vandergheynst and Xavier Bresson, FMA: A Dataset
 For Music Analysis, ISMIR 2017, https://github.com/mdeff/fma, CC BY 4.0.
 Genre tags were grouped under higher-level categories.
@@ -73,7 +116,9 @@ The student implementation used PyTorch Image Models (timm), licensed
 Apache-2.0. The EfficientAT repository (code) is licensed MIT; its release
 checkpoints, including mn10_as_mAP_471.pt, are published there without
 separate terms, and the author permitted their use in commercial applications
-(github.com/fschmid56/EfficientAT issue #44, 2026-09-07). The MIT notice:
+in issue #44 on 2026-09-07.
+https://github.com/fschmid56/EfficientAT/issues/44
+The MIT notice follows.
 
   Copyright (c) 2022 Florian Schmid
   https://github.com/fschmid56/EfficientAT
@@ -144,8 +189,7 @@ none of MiniLM's weights. text_vocab.txt is its WordPiece vocabulary. Training
 strings consisted of artist names and aliases from the CC0 entity corpus above,
 synthesized metadata strings, search-style templates, MiniLM vocabulary words,
 and search phrases DeepSeek-V4.1-Flash translated into twenty languages. No
-listener's library went into training. Word embeddings use 4-bit blocks (ONNX
-Runtime GatherBlockQuantized), and remaining linear/attention weights use
+listener's library went into training. Word embeddings use 4-bit blocks (GatherBlockQuantized), and remaining linear/attention weights use
 dynamic INT8.
 
 No non-commercial model weights and no offline per-track descriptor table are
@@ -154,7 +198,11 @@ included in the application.
 Runtime, native kernels, and Map notices
 ----------------------------------------
 
-The models execute locally with Microsoft ONNX Runtime, licensed MIT:
+The models execute locally with LatentJam's lj-infer in core/inference.
+The inference engine and SMART dot products are licensed under Apache-2.0.
+
+The engine's erf, logistic and softmax-exponential functions follow the MLAS
+kernels of Microsoft ONNX Runtime, licensed MIT:
 
   Copyright (c) Microsoft Corporation
 
@@ -176,12 +224,28 @@ The models execute locally with Microsoft ONNX Runtime, licensed MIT:
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-LatentJam's 4-bit operator (core/ort-ops) includes matrix-multiplication
-kernels from Arm KleidiAI, licensed Apache-2.0 (see LICENSE in the repository
-root):
+The range reduction of its logarithm is an altered version of log_ps from
+Julien Pommier's sse_mathfun.h:
 
-  Copyright 2024-2026 Arm Limited and/or its affiliates
-  <open-source-office@arm.com>
+  Copyright (C) 2007  Julien Pommier
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+  (this is the zlib license)
 
 Third-party notices for the native Map layout library (core/map-native:
 qdtsne, knncolle, aarand, subpar, sanisizer) are included in

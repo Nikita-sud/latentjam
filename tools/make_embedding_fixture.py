@@ -11,18 +11,23 @@ arithmetic is bit-identical in Python, Kotlin/JVM and Kotlin/Native, whereas
 sin() is only identical to within each libm's rounding. This fixture is meant
 to isolate the MODEL, not to re-test the platform's math library.
 
+Run with NumPy and rustup toolchain 1.98.0 installed. Keep the legacy 960-wide
+fixture intact. Use a new output path for this 384-wide model.
+
     python3 tools/make_embedding_fixture.py \
         androidApp/src/main/assets/ml/mnv4_audio.onnx \
-        core/smart/src/commonTest/resources/embedding_fixture.bin
+        /tmp/embedding_fixture_s384.bin
 """
 import struct
 import sys
 
 import numpy as np
-import onnxruntime
 
-SAMPLES = 320_000  # 10 s at 32 kHz, the model's fixed input length
-EMBEDDING_DIM = 960
+if __package__:
+    from .lj_inference import EMBEDDING_DIM, SAMPLES, audio_embedding
+else:
+    from lj_inference import EMBEDDING_DIM, SAMPLES, audio_embedding
+
 SEED = 12345
 MULTIPLIER = 1103515245
 INCREMENT = 12345
@@ -45,13 +50,9 @@ def main() -> int:
         return 2
     model_path, fixture_path = sys.argv[1], sys.argv[2]
 
-    session = onnxruntime.InferenceSession(model_path, providers=["CPUExecutionProvider"])
-    wave = waveform().reshape(1, SAMPLES)
-    embedding = session.run(["embedding"], {"waveform": wave})[0][0]
-
-    assert embedding.shape == (EMBEDDING_DIM,), embedding.shape
+    embedding = audio_embedding(model_path, waveform())
     norm = float(np.linalg.norm(embedding))
-    print(f"onnxruntime {onnxruntime.__version__}")
+    print("lj-infer (mobile)")
     print(f"embedding dim={embedding.shape[0]} norm={norm:.6f}")
     print(f"first 6: {', '.join(f'{v:+.6f}' for v in embedding[:6])}")
 

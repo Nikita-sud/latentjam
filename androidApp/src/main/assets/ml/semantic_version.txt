@@ -1,5 +1,5 @@
-semantic-27-s384c-qat-b32-effects-pilot-v2
+semantic-27-s384c-b32-on-fpwindow-51495f03-v1
 labels=27
 sha256=5dd50b6514a2467fd7bf22bb1942267dadeef04ca2b2f5a1bc87b5cd5a3fe069
-encoder=s384-c62500-qat-b32-v2
+encoder=fp-window48000-bn-qat-b32-51495f03-v1
 fitted_encoder=s384-c62500-b32-v1

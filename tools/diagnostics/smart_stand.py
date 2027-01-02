@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline PRODUCT-CHECK stand: the phone's own SMART chooser + ranker (composeApp SmartStandRunner, the assets this
+"""Offline PRODUCT-CHECK stand: the phone's own SMART chain (composeApp SmartStandRunner, the assets this
 checkout ships) planning queues from a copy of the owner's phone state.
 
 L1 product check only: it shows whether the owner would HEAR a problem. Its numbers never feed fitting, choosing or
@@ -9,19 +9,22 @@ gates (fixes are chosen on FIT / FMA). The owner's data stays on this machine; n
     python3 tools/diagnostics/smart_stand.py diff BUILD_A BUILD_B
     python3 tools/diagnostics/smart_stand.py fidelity [--since EPOCH_MS]
 
-run:  prepares the library from STATE (default: the newest ~/Documents/LJ/phone-state/<copy> with files/), fixes the seed
+run:  needs NumPy and rustup toolchain 1.98.0. It prepares the library from STATE
+      (default: the newest ~/Documents/LJ/phone-state/<copy> with files/), fixes the seed
       set once (~/Documents/LJ/phone-state/stand/seeds.tsv, ~150 stratified seeds + the known problem seeds; never
       re-drawn, so builds compare on the same seeds), runs the JVM stand (CORE and FULL, three presses 10 min apart,
       40-row queues with the controllers' top-ups) and writes ~/Documents/LJ/phone-state/stand/<build-id>/
-      queues.md, metrics.md and metrics.tsv.
+      queues.md, metrics.md and metrics.tsv. The chain has no ranker families, so family-based
+      metrics are unavailable. Energy comes from the matching snapshot when one exists.
 diff: side-by-side metrics and queues of two builds on the same seeds -> stand/diff-<A>-vs-<B>.md.
-fidelity: replays the copy's logged presses of the shipped models (phone log, history and press count at that moment)
-      and counts exact positions -> stand/fidelity.txt. The stand is only trusted when this is exact.
+fidelity: legacy ranker builds only. Replays the logged presses and counts exact positions -> stand/fidelity.txt.
 """
 import argparse, collections, datetime, hashlib, json, math, os, random, re, subprocess, sys, unicodedata
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+ML = REPO / 'androidApp/src/main/assets/ml'
+RANKERS = ('smart_ranker.json', 'smart_ranker_full.json')
 STATE_HOME = Path.home() / 'Documents/LJ/phone-state'
 STAND = STATE_HOME / 'stand'
 SEEDS = STAND / 'seeds.tsv'
@@ -33,6 +36,7 @@ PROBLEM_SEEDS = [('Nelly', 'Dilemma'), ('Mountain Realm', ''), ('Lady Gaga', 'Ba
 FAMILY_BUCKETS = ['rap', 'rnb', 'pop', 'rock', 'dance', 'soundtrack', 'classical', 'other']
 KIDS = re.compile(r'kids|children|детск|nursery|lullab|chipmunk|disney|cartoon|мульт', re.I)
 OST = re.compile(r'soundtrack|\bost\b|score|game|anime|film|video game|musical', re.I)
+sys.path.insert(0, str(REPO / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smart_queues as SQ    # MediaStore parsing, content keys
 
@@ -40,7 +44,7 @@ import smart_queues as SQ    # MediaStore parsing, content keys
 def index_file(state):
     """The copy's audio index file: the segment manifest (SegmentedIndexStore, `smart_index.<version>.manifest.bin`) when
     there is one, else the per-encoder single file (`smart_index.<version>.bin`), else the legacy single file."""
-    version = (REPO / 'androidApp/src/main/assets/ml/embedding_version.txt').read_text().strip()
+    version = (ML / 'embedding_version.txt').read_text().strip()
     stem = 'smart_index.' + ''.join(c if (c.isalnum() or c in '-_.') else '_' for c in version)
     for name in (stem + '.manifest.bin', stem + '.bin'):
         p = state / 'files' / name
@@ -163,17 +167,34 @@ def semantics(state, work):
     """semantics.tsv: the shipped semantic head (universal_semantic_head.onnx) on every indexed vector, as the phone's
     engine computes it (the chain stand's backend serves these)."""
     out = work / 'semantics.tsv'
-    head = REPO / 'androidApp/src/main/assets/ml/universal_semantic_head.onnx'
-    stamp = hashlib.sha256(head.read_bytes() + index_file(state).read_bytes()).hexdigest()[:16]  # the manifest names every segment's digest
+    head = ML / 'universal_semantic_head.onnx'
+    # Invalidate scores cached by earlier engines, including on an unchanged index.
+    stamp = hashlib.sha256(b'lj-infer-v1' + head.read_bytes() + index_file(state).read_bytes()).hexdigest()[:16]
     if out.is_file() and (work / 'semantics.stamp').is_file() and (work / 'semantics.stamp').read_text() == stamp: return
-    import numpy as np, onnxruntime as ort
-    _, rows = index_rows(state)
+    import numpy as np
+    from lj_inference import semantic_scores
+    version, rows = index_rows(state)
+    expected = (ML / 'embedding_version.txt').read_text().strip()
+    if version != expected or not rows:
+        raise ValueError(f'Expected a non-empty audio index for {expected}, got {version!r} ({len(rows)} rows)')
     x = np.array([v for _, v in rows], dtype=np.float32)
     x = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)   # the engine's stored unit vectors
-    sess = ort.InferenceSession(str(head))
-    y = sess.run(None, {'embedding': x})[0]
+    y = semantic_scores(head, x)
     out.write_text(''.join(t + '\t' + '\t'.join(repr(float(v)) for v in r) + '\n' for (t, _), r in zip(rows, y)))
     (work / 'semantics.stamp').write_text(stamp)
+
+
+def chain_facts(state, work):
+    """The current JVM chain has no ranker taxonomy. Preserve missing families as unknown."""
+    version = (ML / 'semantic_version.txt').read_text().splitlines()[0] + '-' + (ML / 'embedding_version.txt').read_text().strip()
+    path = state / 'files' / f'smart_energy.{version}.bin'
+    if not path.is_file(): path = state / 'files/smart_energy.bin'
+    energies = {}
+    if path.is_file():
+        actual, rows = read_ljix(path)
+        if actual == version: energies = {tid: str(vec[0]) for tid, vec in rows}
+    ids = (line.split('\t', 1)[0] for line in (work / 'semantics.tsv').read_text().splitlines())
+    return {tid: {'hasVector': 'true', 'family': '', 'e': energies.get(tid, '')} for tid in ids}
 
 
 def script(s):
@@ -199,12 +220,15 @@ def choose_seeds(lib, facts):
         terc = 'unknown' if e is None else ('low' if e < t1 else 'mid' if e < t2 else 'high')
         cells[(fam, terc)].append(tid)
     chosen = []
+    # The chain has fewer cells because it has no ranker family labels.
+    has_families = any(f['family'] for f in facts.values())
     for key in sorted(cells):
         ids = sorted(cells[key])
         rng.shuffle(ids)
-        # Spread inside the cell: alternate scripts and tagged / untagged first.
-        ids.sort(key=lambda t: (script(lib[t][1] + lib[t][2]) == 'latin', bool(lib[t][5])))
-        chosen += ids[:6]
+        if has_families:
+            # Preserve the historic ranker stratification.
+            ids.sort(key=lambda t: (script(lib[t][1] + lib[t][2]) == 'latin', bool(lib[t][5])))
+        chosen += ids[:6 if has_families else 150]
     rng.shuffle(chosen)
     chosen = chosen[:150]
     for artist, title in PROBLEM_SEEDS:
@@ -215,12 +239,12 @@ def choose_seeds(lib, facts):
     return chosen
 
 
-def build_id():
+def build_id(engine='chain'):
     sha = subprocess.run(['git', 'rev-parse', '--short=8', 'HEAD'], cwd=REPO, capture_output=True, text=True).stdout.strip()
     dirty = subprocess.run(['git', 'status', '--porcelain', '--', 'core', 'composeApp', 'androidApp/src/main/assets'],
                            cwd=REPO, capture_output=True, text=True).stdout.strip()
-    ml = REPO / 'androidApp/src/main/assets/ml'
-    models = ''.join(hashlib.sha256((ml / n).read_bytes()).hexdigest()[:4] for n in ('smart_ranker.json', 'smart_ranker_full.json'))
+    assets = ('mnv4_audio.onnx', 'universal_semantic_head.onnx') if engine == 'chain' else RANKERS
+    models = ''.join(hashlib.sha256((ML / n).read_bytes()).hexdigest()[:4] for n in assets)
     return f"{sha}{'-dirty' if dirty else ''}-m{models}"
 
 
@@ -230,9 +254,15 @@ def read_facts(path):
     return {l.split('\t')[0]: dict(zip(head, l.split('\t'))) for l in lines[1:] if l}
 
 
+def require_rankers():
+    if not all((ML / name).is_file() for name in RANKERS):
+        raise SystemExit('This operation requires the legacy ranker models. Use "run --engine chain" on this checkout.')
+
+
 def run(args):
+    if args.engine == 'ranker': require_rankers()
     state = Path(args.state) if args.state else newest_state()
-    bid = args.build_id or (('v0.9.1-chain-' if args.engine == 'chain' else '') + build_id() + ('-as2' if args.as2 else '')
+    bid = args.build_id or (('chain-' if args.engine == 'chain' else '') + build_id(args.engine) + ('-as2' if args.as2 else '')
                             + ('-nopl' if args.no_playlists else '') + (f'-v{args.variety:g}' if args.variety is not None else '')
                             + (f'-s{args.seeds}' if args.seeds else ''))
     if args.as2: os.environ['LJ_STAND_AS2'] = '1'
@@ -242,16 +272,21 @@ def run(args):
     out = STAND / bid
     work = STAND / 'input'
     lib = prepare(state, work)
+    if args.engine == 'chain':
+        semantics(state, work)
+        facts = chain_facts(state, work)
     if not SEEDS.is_file():
-        # A facts-only pass (no seeds) gives the families and energies the seed set is stratified by.
-        (work / 'seeds.tsv').write_text('')
-        gradle(work, STAND / '_facts')
-        facts = read_facts(STAND / '_facts/facts.tsv')
+        if args.engine == 'ranker':
+            (work / 'seeds.tsv').write_text('')
+            gradle(work, STAND / '_facts')
+            facts = read_facts(STAND / '_facts/facts.tsv')
         SEEDS.write_text('\n'.join(choose_seeds(lib, facts)) + '\n')
         print(f'seed set fixed: {SEEDS} ({len(SEEDS.read_text().split())} seeds)')
     (work / 'seeds.tsv').write_text(SEEDS.read_text())
-    if args.engine == 'chain': semantics(state, work)
     gradle(work, out, engine=args.engine)
+    if args.engine == 'chain':
+        (out / 'facts.tsv').write_text('id\thasVector\tfamily\te\n' + ''.join(
+            f"{tid}\ttrue\t\t{f['e']}\n" for tid, f in facts.items()))
     (out / 'state.txt').write_text(f'state {state}\nbuild {bid}\nran {datetime.datetime.now().isoformat(timespec="seconds")}\n')
     report(out, lib)
     print(f'stand -> {out}')
@@ -360,6 +395,7 @@ def report(out, lib):
 def fidelity(args):
     """Replays the copy's logged presses planned by the models this checkout ships (same name), each with the phone's
     log, history and press count at that moment, and counts exact positions: the stand is trusted only when they match."""
+    require_rankers()
     state = Path(args.state) if args.state else newest_state()
     work = STAND / 'input'
     lib = prepare(state, work)
@@ -367,8 +403,7 @@ def fidelity(args):
     sizes = SQ.sizes_from_identities(state / 'files/track-identities-v1.txt')
     h2id = {SQ.content_hash(SQ.content_key(r, sizes.get(m))): m for m, r in media.items() if sizes.get(m)}
     seed_of = {h[:12]: m for h, m in h2id.items()}
-    ml = REPO / 'androidApp/src/main/assets/ml'
-    names = {json.loads((ml / n).read_text())['name'].replace('§', '_'): n for n in ('smart_ranker.json', 'smart_ranker_full.json')}
+    names = {json.loads((ML / n).read_text())['name'].replace('§', '_'): n for n in RANKERS}
     queues = collections.OrderedDict()
     for l in (state / 'files/smart_impressions.log').read_text().splitlines():
         p = l.split('|')
@@ -488,8 +523,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run'); r.add_argument('--state'); r.add_argument('--build-id')
-    r.add_argument('--engine', choices=['ranker', 'chain'], default='ranker',
-                   help='chain = the learned ranker off: the judged chain, the v0.9.1 engine (closest runnable equivalent)')
+    r.add_argument('--engine', choices=['ranker', 'chain'], default='chain',
+                   help='chain runs the current SMART engine. ranker requires the legacy assets')
     r.add_argument('--as2', action='store_true', help="preview artist_sets.py's as2 rules (off in the shipped build)")
     r.add_argument('--no-playlists', action='store_true', help="leave the copy's playlists out of FULL plans (fast 3.3 off)")
     r.add_argument('--seeds', type=int, help='only the first N fixed seeds (a spot check)')

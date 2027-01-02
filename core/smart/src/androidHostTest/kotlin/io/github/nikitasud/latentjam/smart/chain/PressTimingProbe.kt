@@ -22,6 +22,11 @@ class PressTimingProbe {
         var t = System.nanoTime()
         repeat(2_000) { adapter.descriptor(x) }
         println("PRESS_TIMING adapter ${(System.nanoTime() - t) / 2_000 / 1000} us/call")
+        val unpacked = adapter.Unpacked()
+        repeat(200) { unpacked.descriptor(x) }
+        t = System.nanoTime()
+        repeat(2_000) { unpacked.descriptor(x) }
+        println("PRESS_TIMING unpacked adapter ${(System.nanoTime() - t) / 2_000 / 1000} us/call")
         val eager = ArtistAdapterPackedTest.EagerReference.parse(File("../../androidApp/src/main/assets/ml/artist_adapter.bin").readBytes())!!
         repeat(200) { eager.descriptor(x) }
         t = System.nanoTime()

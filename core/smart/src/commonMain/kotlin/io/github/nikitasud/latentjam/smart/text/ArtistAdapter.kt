@@ -38,9 +38,45 @@ public class ArtistAdapter private constructor(
     public fun descriptor(text: FloatArray): FloatArray? {
         if (text.size != width) return null
         val x = if (rotation > 0) rotate(text.copyOf(), rotation) else text
-        val h = FloatArray(hidden) { j -> gelu(w1.accumulate(j, x, b1[j])) }
+        // One workspace per call (never shared between threads), instead of one per neuron.
+        val scaled = FloatArray(maxOf(w1.levelCount, w2.levelCount))
+        val h = FloatArray(hidden) { j -> gelu(w1.accumulate(j, x, b1[j], scaled)) }
         val hr = if (rotation > 0) rotate(h.copyOf(), rotation) else h
-        val out = FloatArray(width) { i -> w2.accumulate(i, hr, b2[i] + text[i]) }
+        return unit(FloatArray(width) { i -> w2.accumulate(i, hr, b2[i] + text[i], scaled) })
+    }
+
+    /** This adapter for a run of many descriptors on one thread: the same floats, several times sooner, for 2.4 MB while it is held. */
+    internal inner class Unpacked {
+        private val c1 = w1.columns(hidden, width)
+        private val c2 = w2.columns(width, hidden)
+
+        fun descriptor(text: FloatArray): FloatArray? {
+            if (text.size != width) return null
+            val x = if (rotation > 0) rotate(text.copyOf(), rotation) else text
+            val h = b1.copyOf()
+            addColumns(c1, x, h)
+            for (j in h.indices) h[j] = gelu(h[j])
+            if (rotation > 0) rotate(h, rotation)
+            val out = FloatArray(width) { i -> b2[i] + text[i] }
+            addColumns(c2, h, out)
+            return unit(out)
+        }
+
+        /**
+         * `sums[row] += Σ w[row][i] · x[i]` for every row at once. Each row adds its terms in the order
+         * [Weights.accumulate] does, so each sum is the same float; the inner loop is one a compiler vectorises.
+         */
+        private fun addColumns(columns: FloatArray, x: FloatArray, sums: FloatArray) {
+            val rows = sums.size
+            for (i in x.indices) {
+                val value = x[i]
+                val base = i * rows
+                for (row in 0 until rows) sums[row] += columns[base + row] * value
+            }
+        }
+    }
+
+    private fun unit(out: FloatArray): FloatArray? {
         var norm = 0.0
         for (value in out) norm += value.toDouble() * value
         if (norm <= 0.0) return null
@@ -51,15 +87,25 @@ public class ArtistAdapter private constructor(
 
     /** A weight matrix [rows, inputs]: `start + Σ w[row][i] · x[i]`, i ascending. */
     private interface Weights {
-        fun accumulate(row: Int, x: FloatArray, start: Float): Float
+        val levelCount: Int get() = 0
+        fun accumulate(row: Int, x: FloatArray, start: Float, scaled: FloatArray): Float
+
+        /** The matrix as plain floats, one input after another: `[i][row]`. */
+        fun columns(rows: Int, inputs: Int): FloatArray
     }
 
     private class DenseWeights(private val w: FloatArray, private val inputs: Int) : Weights {
-        override fun accumulate(row: Int, x: FloatArray, start: Float): Float {
+        override fun accumulate(row: Int, x: FloatArray, start: Float, scaled: FloatArray): Float {
             var sum = start
             val base = row * inputs
             for (i in 0 until inputs) sum += w[base + i] * x[i]
             return sum
+        }
+
+        override fun columns(rows: Int, inputs: Int): FloatArray {
+            val out = FloatArray(rows * inputs)
+            for (row in 0 until rows) for (i in 0 until inputs) out[i * rows + row] = w[row * inputs + i]
+            return out
         }
     }
 
@@ -75,13 +121,13 @@ public class ArtistAdapter private constructor(
         private val codes: ByteArray,
         private val lengths: FloatArray,
     ) : Weights {
+        override val levelCount: Int get() = levels.size
         private val groups = inputs / group
         private val perByte = 8 / bits
         private val mask = (1 shl bits) - 1
 
-        override fun accumulate(row: Int, x: FloatArray, start: Float): Float {
+        override fun accumulate(row: Int, x: FloatArray, start: Float, scaled: FloatArray): Float {
             var sum = start
-            val scaled = FloatArray(levels.size)
             for (g in 0 until groups) {
                 val length = lengths[row * groups + g]
                 for (level in levels.indices) scaled[level] = levels[level] * length
@@ -107,6 +153,16 @@ public class ArtistAdapter private constructor(
                 }
             }
             return sum
+        }
+
+        override fun columns(rows: Int, inputs: Int): FloatArray {
+            val out = FloatArray(rows * inputs)
+            for (row in 0 until rows) for (i in 0 until inputs) {
+                val k = row * inputs + i
+                val code = (codes[k / perByte].toInt() ushr (k % perByte * bits)) and mask
+                out[i * rows + row] = levels[code] * lengths[row * groups + i / group]
+            }
+            return out
         }
     }
 

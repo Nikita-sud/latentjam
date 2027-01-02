@@ -578,12 +578,13 @@ private class PersonalBuilder(
         }
 
         // Listens of library tracks; tracks over 20 minutes (sets, podcasts) are no evidence.
-        val known = listens.filter { l ->
-            val track = byId[l.trackId] ?: return@filter false
-            (track.durationMs ?: 0L) <= PersonalModel.LONG_TRACK_MS
+        val device = ArrayList<PersonalListen>()
+        val imported = ArrayList<PersonalListen>()
+        for (l in listens) {
+            val track = byId[l.trackId] ?: continue
+            if ((track.durationMs ?: 0L) > PersonalModel.LONG_TRACK_MS) continue
+            if (l.start == PersonalStart.IMPORTED) imported += l else device += l
         }
-        val device = known.filter { it.start != PersonalStart.IMPORTED }
-        val imported = known.filter { it.start == PersonalStart.IMPORTED }
         deviceRef = device.maxOfOrNull { it.startedAtMs } ?: 0L
         val importNewest = imported.maxOfOrNull { it.startedAtMs } ?: 0L
         // One reference for both sources (the LB-import fixes, D3): the build's now, or else the newest event of either. An
@@ -617,9 +618,10 @@ private class PersonalBuilder(
                     rejectedRun = false
                     autoStreak = 0
                 }
-                if (lastEnd == Long.MIN_VALUE || l.startedAtMs - lastEnd > PersonalModel.SESSION_GAP_MS) sessionDay = localDay(l.startedAtMs)
+                if (!clockPass && (lastEnd == Long.MIN_VALUE || l.startedAtMs - lastEnd > PersonalModel.SESSION_GAP_MS)) {
+                    sessionDay = localDay(l.startedAtMs)
+                }
                 lastEnd = max(lastEnd, l.startedAtMs + heard)
-                val w = decay(l.startedAtMs, affinityRef)
                 val a = anchor
                 val follows = a != null && l.startedAtMs - anchorEnd <= PersonalModel.TRANSITION_GAP_MS && song(a) != song(l)
                 if (l.skipped && heard < PersonalModel.ACCIDENTAL_SKIP_MS) continue
@@ -635,7 +637,7 @@ private class PersonalBuilder(
                 }
                 if (l.skipped) {
                     if (!clockPass) {
-                        skips[song(l)] += w.toFloat()
+                        skips[song(l)] += decay(l.startedAtMs, affinityRef).toFloat()
                         // E4: the first skip after the anchor is the run's one rejection, from any source.
                         if (!rejectedRun && follows) {
                             val grade = if (heard < PersonalModel.EARLY_SKIP_MS) PersonalModel.SKIP_EARLY else PersonalModel.SKIP_LATE
@@ -653,7 +655,9 @@ private class PersonalBuilder(
                 if (clockPass) {
                     if (transition) clock.follow(song(a!!), a.startedAtMs, song(l), followClass(l))
                 } else {
-                    if (l.start == PersonalStart.REPEAT || l.start == PersonalStart.SKIP_PREVIOUS || again) liked(song(l), session, w)
+                    if (l.start == PersonalStart.REPEAT || l.start == PersonalStart.SKIP_PREVIOUS || again) {
+                        liked(song(l), session, decay(l.startedAtMs, affinityRef))
+                    }
                     // An accepted pick the personal term made is no evidence (v6): the habit must not feed itself.
                     if (transition && !l.personalChanged) {
                         val grade = deviceGrade(a!!, l, afterRejection = rejectedRun, autoStreak)
@@ -695,6 +699,8 @@ private class PersonalBuilder(
         // run's last track an end), then the evidence on it. A→A in a run is track affinity (rules: repeats, every source).
         fun walkImports(clockPass: Boolean) {
             for ((r, run) in runs.withIndex()) {
+                // A whole imported session shares the day on which its first song started.
+                val sessionDay = if (!clockPass && run.size > 1) localDay(run[0].startedAtMs) else 0L
                 var end = Long.MIN_VALUE
                 for (i in run.indices) {
                     val b = run[i]
@@ -716,7 +722,7 @@ private class PersonalBuilder(
                             // A replayed sequence is one session however often it played: the 3-gram's own id.
                             val sessionId = if (gram != null) GRAM_SESSION_BASE + gramId(gram) else IMPORT_SESSION_BASE + r
                             add(a.trackId, b.trackId, sessionId, grade * clock.factor(song(a), song(b), b.startedAtMs), smart = false,
-                                imported = true, b.startedAtMs, localDay(run[0].startedAtMs), ordered = next)
+                                imported = true, b.startedAtMs, sessionDay, ordered = next)
                         }
                     }
                     end = b.startedAtMs + (byId.getValue(b.trackId).durationMs ?: DEFAULT_DURATION_MS)
@@ -731,7 +737,7 @@ private class PersonalBuilder(
         walkImports(clockPass = false)
 
         // The per-anchor import cap: imported strength summed over A → * at most 12; the same for artist pairs (R2).
-        for (table in listOf(pairs, artistPairs)) {
+        if (imported.isNotEmpty()) for (table in listOf(pairs, artistPairs)) {
             val importByAnchor = LinkedHashMap<Int, Double>()
             for ((k, p) in table) {
                 val a = (k ushr 32).toInt()
@@ -756,7 +762,7 @@ private class PersonalBuilder(
             val extra = if (recentDismissal[song]) SMART_DISMISSAL_PENALTY else 0f
             skips[song] = min(PersonalModel.E7_CAP, PersonalModel.E7 * skips[song] + extra)
         }
-        return pack(songs, skips, affinityStrength, affinitySessions, isEmpty = known.isEmpty())
+        return pack(songs, skips, affinityStrength, affinitySessions, isEmpty = device.isEmpty() && imported.isEmpty())
     }
 
     /**
@@ -873,8 +879,10 @@ private class PersonalBuilder(
 
     /** Distinct sessions of [PairAcc.chosen] and [PairAcc.smart] together. */
     private fun shownSessions(p: PairAcc): Int {
+        val chosen = p.chosen ?: return p.smart.size
+        if (p.smart.size == 0) return chosen.size
         val ids = HashSet<Long>()
-        p.chosen?.forEach { id, _ -> ids += id }
+        chosen.forEach { id, _ -> ids += id }
         p.smart.forEach { id, _ -> ids += id }
         return ids.size
     }
@@ -972,6 +980,8 @@ private class PersonalBuilder(
             trackArtistList += artistsOfTrack.getValue(t.second).toList()
         }
         trackArtistStart[tracks.size] = trackArtistList.size
+        // With no SMART sessions the display fold and the ranking fold are identical.
+        val jars = ShortArray(kept.size) { half(jarOf(keptKeys[it], kept[it].second).toFloat()) }
         return PersonalModel(
             songCount = songs,
             trackHashes = LongArray(tracks.size) { tracks[it].first },
@@ -985,7 +995,9 @@ private class PersonalBuilder(
             edgeSessions = ByteArray(kept.size) { kept[it].second.own.size.coerceAtMost(255).toByte() },
             edgeChosenSessions = ByteArray(kept.size) { (kept[it].second.chosen?.size ?: 0).coerceAtMost(255).toByte() },
             edgeShownSessions = ByteArray(kept.size) { shownSessions(kept[it].second).coerceAtMost(255).toByte() },
-            edgeShownJar = ShortArray(kept.size) { half(shownJarOf(keptKeys[it], kept[it].second).toFloat()) },
+            edgeShownJar = ShortArray(kept.size) {
+                if (kept[it].second.smart.size == 0) jars[it] else half(shownJarOf(keptKeys[it], kept[it].second).toFloat())
+            },
             edgeShownWeight = ShortArray(kept.size) { half((kept[it].second.weightOwn + kept[it].second.weightSmart).toFloat()) },
             shownOutWeight = shownOut,
             shownOutEffective = shownEffective,
@@ -999,7 +1011,7 @@ private class PersonalBuilder(
             extraWeight = ShortArray(extras.size) { half((extras[it].second.weightOwn + extras[it].second.weightSmart).toFloat()) },
             edgeNegative = ShortArray(kept.size) { half(kept[it].second.rejected.sum().toFloat()) },
             edgeNegativeSessions = ByteArray(kept.size) { kept[it].second.rejected.size.coerceAtMost(255).toByte() },
-            edgeJar = ShortArray(kept.size) { half(jarOf(keptKeys[it], kept[it].second).toFloat()) },
+            edgeJar = jars,
             edgeDays = ByteArray(kept.size) { kept[it].second.days.size.coerceAtMost(255).toByte() },
             edgeWeight = ShortArray(kept.size) { half(weightOf(kept[it].second).toFloat()) },
             outWeight = out,
@@ -1131,7 +1143,8 @@ internal class DayClock(private val localDay: (Long) -> Long, private val refMs:
                 open.clear()
             }
             // Device and import follows interleave in time: sorted (stable) before the days are formed.
-            for ((atMs, follower, weight) in a.pending.sortedBy { it.first }) {
+            a.pending.sortBy { it.first }
+            for ((atMs, follower, weight) in a.pending) {
                 val day = localDay(atMs)
                 if (day != openDay) {
                     close()

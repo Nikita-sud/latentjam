@@ -4,6 +4,8 @@
  */
 package io.github.nikitasud.latentjam.smart
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * One snapshot file per model version (`<base>.<version>.bin`) beside the single legacy file (`<base>.bin`) that
  * released builds read and write. Builds with different audio encoders on one phone then keep each other's vectors:
@@ -63,11 +65,22 @@ public class VersionedIndexStore(
 
     private suspend fun retireLegacy(modelVersion: String) {
         if (adoptedLegacy == modelVersion || (replaced.isNotEmpty() && !replacedRetired)) {
-            runCatching { legacy.clear() }.onSuccess { adoptedLegacy = null }
+            if (cleared(legacy)) adoptedLegacy = null
         }
         if (replacedRetired) return
-        replacedRetired = true
-        for (version in replaced) if (version != modelVersion) runCatching { forVersion(version).clear() }
+        var all = true
+        for (version in replaced) if (version != modelVersion && !cleared(forVersion(version))) all = false
+        // A file that could not be deleted now is tried again after the next save.
+        replacedRetired = all
+    }
+
+    private suspend fun cleared(store: IndexStore): Boolean = try {
+        store.clear()
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 
     /** Explicit reset only. Each selected store owns its segments, manifest and platform-specific backup files.

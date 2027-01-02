@@ -17,7 +17,7 @@ import org.koin.dsl.module
 import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
 
-/** iOS text encoder: common WordPiece tokenizer, native ONNX Runtime transformer. */
+/** iOS text encoder: common WordPiece tokenizer, native lj-infer transformer. */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosTextEncoder : TextEncoder {
 

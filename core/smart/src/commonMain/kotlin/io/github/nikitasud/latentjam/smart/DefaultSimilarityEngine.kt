@@ -284,7 +284,38 @@ internal class DefaultSimilarityEngine(
     private val hubScope = CoroutineScope(SupervisorJob() + hubDispatcher)
     private var mixCoverageCache: MixCoverageCache? = null
     private var predictorLoaded = false
-    private var textEncoderLoaded = false
+    // Null until a request actually needs a live encoder. Stored text rows are independent of it.
+    private var textEncoderLoaded: Boolean? = null
+    private var textEncoderFailedAt: kotlin.time.TimeMark? = null
+    /** How long after a failed load the text encoder is tried again (tests shorten it). */
+    internal var textEncoderRetryGap: kotlin.time.Duration = TEXT_ENCODER_RETRY_GAP
+    private val textStatus: String
+        get() = when (textEncoderLoaded) {
+            true -> "ready"
+            false -> "unavailable"
+            null -> if (textEncoder == null) "unavailable" else "lazy"
+        }
+
+    /**
+     * Called with mutex held. A missing model must not be reopened for every track in a batch, but a load that
+     * failed for want of memory must not cost the search until the app restarts either.
+     */
+    private suspend fun ensureTextEncoder(): Boolean {
+        if (textEncoderLoaded == true) return true
+        textEncoderFailedAt?.let { if (it.elapsedNow() < textEncoderRetryGap) return false }
+        val encoder = textEncoder ?: return false
+        val ready = try {
+            encoder.load().getOrThrow()
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
+        textEncoderLoaded = ready
+        textEncoderFailedAt = if (ready) null else TimeSource.Monotonic.markNow()
+        return ready
+    }
     private var audioModelLoaded = false
     private var semanticModelLoaded = false
     private val semanticCache = LinkedHashMap<TrackId, TrackSemantics>()
@@ -307,9 +338,6 @@ internal class DefaultSimilarityEngine(
             // The chain's models are best-effort: a missing predictor or text encoder costs
             // queue quality, not the ability to shuffle, so none of this can fail startup.
             predictorLoaded = predictor?.let {
-                runCatching { it.load().getOrThrow() }.isSuccess
-            } ?: false
-            textEncoderLoaded = textEncoder?.let {
                 runCatching { it.load().getOrThrow() }.isSuccess
             } ?: false
             if (textIndex != null && textIndex.size == 0) {
@@ -364,7 +392,7 @@ internal class DefaultSimilarityEngine(
             println(
                 "SMART: models audio=lazy, " +
                     "scorer=${if (predictorLoaded) "ready" else "unavailable"}, " +
-                    "text=${if (textEncoderLoaded) "ready" else "unavailable"}",
+                    "text=$textStatus",
             )
             Result.success(Unit)
         }
@@ -500,10 +528,14 @@ internal class DefaultSimilarityEngine(
         mutex.withLock {
             val errors = prepared.errors
             var indexed = 0
-            val current = prepared.generation == generation && mutableState.value is EngineState.Ready
+            // A clear or release invalidates the whole chunk. Never reopen the text model,
+            // checkpoint a stale batch or put a released engine back into Ready.
+            if (prepared.generation != generation || mutableState.value !is EngineState.Ready) {
+                return@withLock IndexReport(indexed = 0, failed = errors.size, errors = errors, stalled = stalled)
+            }
             for ((track, result) in results) {
-                // A track removed or changed meanwhile (sync, rescan, release) keeps no stale vector.
-                if (!current || knownTracks[track.id]?.audioVectorIdentity() != track.audioVectorIdentity()) continue
+                // A track removed or changed meanwhile (sync, rescan) keeps no stale vector.
+                if (knownTracks[track.id]?.audioVectorIdentity() != track.audioVectorIdentity()) continue
                 result.fold(
                     onSuccess = { vector ->
                         seedTimeouts.remove(track.id)
@@ -528,8 +560,10 @@ internal class DefaultSimilarityEngine(
             // Over ALL tracks, not just the ones needing audio: the two indexes fill independently,
             // so a library already embedded before text encoding existed still gets its vectors.
             for (track in tracks) {
-                indexTextVector(track)
-                indexSemanticTextVector(track)
+                // A rescan can remove tracks or edit tags while their audio is being decoded.
+                val current = knownTracks[track.id] ?: continue
+                indexTextVector(current)
+                indexSemanticTextVector(current)
                 yield()
             }
             // Persist dirty work even when this invocation added nothing. A previous save may have
@@ -1190,6 +1224,19 @@ internal class DefaultSimilarityEngine(
         }
     }
 
+    override suspend fun warmSearch() {
+        withContext(dispatcher) {
+            mutex.withLock {
+                // A release can win the lock after Search observed Ready. The first query
+                // and this warm-up share the same load, regardless of which gets here first.
+                if (mutableState.value !is EngineState.Ready) return@withLock
+                if ((textIndex?.size ?: 0) > 0 || (supportsSoundSearch && !audioRestoreFailed && index.size > 0)) {
+                    ensureTextEncoder()
+                }
+            }
+        }
+    }
+
     override suspend fun semanticSearch(query: String, limit: Int): List<ScoredTrack> =
         withContext(dispatcher) {
             mutex.withLock {
@@ -1198,6 +1245,7 @@ internal class DefaultSimilarityEngine(
                 }
                 val encoder = textEncoder ?: return@withLock emptyList()
                 val target = textIndex ?: return@withLock emptyList()
+                if (target.size == 0 || !ensureTextEncoder()) return@withLock emptyList()
                 val vector = runCatching { encoder.encode(query.trim()) }.getOrNull()
                     ?.takeIf { it.size == TextEncoder.TEXT_DIM && it.all(Float::isFinite) }
                     ?: return@withLock emptyList()
@@ -1209,22 +1257,23 @@ internal class DefaultSimilarityEngine(
         get() = config.modelVersion == AUDIO_MODEL_VERSION && config.embeddingDim == AUDIO_EMBEDDING_DIM &&
             textEncoder?.supportsSoundSearch == true
 
-    override suspend fun soundSearch(query: String, limit: Int): List<ScoredTrack> =
+    override suspend fun soundSearch(query: String, limit: Int): List<ScoredTrack>? =
         withContext(dispatcher) {
             mutex.withLock {
-                if (limit <= 0 || query.isBlank() || !supportsSoundSearch || !textEncoderLoaded ||
+                if (limit <= 0 || query.isBlank() || !supportsSoundSearch ||
                     mutableState.value !is EngineState.Ready || audioRestoreFailed || index.size == 0
                 ) return@withLock emptyList()
+                if (!ensureTextEncoder()) return@withLock null
                 try {
-                    val vector = textEncoder?.encodeAudioQuery(query.trim()) ?: return@withLock emptyList()
+                    val vector = textEncoder?.encodeAudioQuery(query.trim()) ?: return@withLock null
                     if (vector.size != config.embeddingDim ||
                         vector.sumOf { it.toDouble() * it } !in 0.997..1.003
-                    ) return@withLock emptyList()
+                    ) return@withLock null
                     index.nearest(vector, minOf(limit, index.size), exclude = notShownIds)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    emptyList()
+                    null
                 }
             }
         }
@@ -1400,7 +1449,7 @@ internal class DefaultSimilarityEngine(
             println(
                 "SMART: queue=${if (livePredictor != null) "audio-scorer" else "audio-geometry"} " +
                     "indexed=$indexedEligible/${eligibleIds.size}, required=$requiredAudio, " +
-                    "text=${if (textEncoderLoaded) "ready" else "unavailable"}",
+                    "text=$textStatus",
             )
             // The judged scoring takes marked playlists as points; the shipped chain keeps its quota for them.
             val judged = config.judgedScoring && config.continueAfterExhaustion
@@ -1443,6 +1492,9 @@ internal class DefaultSimilarityEngine(
                     personal = personal?.let { PersonalTerm(snapshot, it) },
                 )
             }
+            // Defer only for a plan eligible for the additional personal reordering.
+            val deferChanged = freshStart && companionGroups.isEmpty() &&
+                tuning.personal?.active == true && history.size >= 2 && length > 10
             val planner = SmartChain(
                 snapshot,
                 livePredictor,
@@ -1450,6 +1502,7 @@ internal class DefaultSimilarityEngine(
                 typicalityWeight = config.typicalityWeight,
                 companionGroups = companionGroups,
                 tuning = tuning,
+                deferPersonalChanged = deferChanged,
             )
             val timeFeatures = clock.timeFeatures()
             val traceSink = SmartTraceHook.sink
@@ -1481,11 +1534,24 @@ internal class DefaultSimilarityEngine(
                 companionGroups.none { group ->
                     seed.id in group || chain.rows.any { row -> snapshot.tracks[row].id in group }
                 }
-            val rows = if (companionGroups.isEmpty() || protectOpening) {
-                JourneySequencer.order(
+            val baseline = if (companionGroups.isEmpty() || protectOpening) {
+                val opening = JourneySequencer.order(
                     snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty,
                     preserveStart = protectOpening,
                 )
+                // Link the same ten recommendations using the existing journey cost.
+                // Respect the prefix selected by the session and skip policy.
+                // No extra rearrangement on refills, marked lists or a cold start.
+                if (protectOpening && continuedFrom == null && tuning.personal?.active == true &&
+                    history.size > 1 && opening.size > 10 && companionGroups.isEmpty()
+                ) {
+                    val prefix = io.github.nikitasud.latentjam.smart.chain.ListeningContext.protectedCount(history)
+                    if (prefix == 5) opening else {
+                        val keep = prefix - 1
+                        val middle = JourneySequencer.orderOpening(snapshot, opening.subList(keep, 11), sameArtistCost = runPenalty)
+                        opening.take(keep) + middle + opening.drop(11)
+                    }
+                } else opening
             } else if (judged) {
                 JourneySequencer.order(
                     snapshot, chain.rows, from = continuedFrom, sameArtistCost = runPenalty,
@@ -1495,7 +1561,15 @@ internal class DefaultSimilarityEngine(
             } else {
                 chain.rows
             }
+            val changed = if (deferChanged) chain.personalChanged.toMutableSet() else null
+            val rows = if (protectOpening && continuedFrom == null &&
+                tuning.personal?.active == true && companionGroups.isEmpty()
+            ) {
+                val profiles = openingProfiles(snapshot, baseline, history)
+                io.github.nikitasud.latentjam.smart.chain.Arrange.apply(snapshot, baseline, history, changed, profiles::get)
+            } else baseline
             val ids = rows.map { snapshot.tracks[it].id }
+            if (changed != null) tuning.personal?.changed(changed)
             val walk = chain.walk?.followingOrder(ids)
             // A continued walk's tracks run on from the seed; a new one starts at the seed.
             if (walk != null && ids.isNotEmpty()) {
@@ -1748,7 +1822,8 @@ internal class DefaultSimilarityEngine(
                 forgetHub()
                 walks.clear()
                 predictorLoaded = false
-                textEncoderLoaded = false
+                textEncoderLoaded = null
+                textEncoderFailedAt = null
                 audioModelLoaded = false
                 semanticModelLoaded = false
                 // The next initialize() reads both stored files again and decides afresh.
@@ -1879,28 +1954,28 @@ internal class DefaultSimilarityEngine(
      *
      * @return true when a new vector was added, so the caller knows whether to persist.
      */
-    private fun indexTextVector(track: TrackDescriptor): Boolean = encodeMetadataEntry(
+    private suspend fun indexTextVector(track: TrackDescriptor): Boolean = encodeMetadataEntry(
         track = track,
         target = textIndex,
-        metadata = track.textString(),
+        metadata = { track.textString() },
         identity = { track.textVectorIdentity() },
         identities = textVectorIdentities,
         onDirty = { textIndexDirty = true },
     )
 
-    private fun indexSemanticTextVector(track: TrackDescriptor): Boolean = encodeMetadataEntry(
+    private suspend fun indexSemanticTextVector(track: TrackDescriptor): Boolean = encodeMetadataEntry(
         track = track,
         target = semTextIndex,
-        metadata = track.semanticTextString(),
+        metadata = { track.semanticTextString() },
         identity = { track.semanticTextVectorIdentity() },
         identities = semTextVectorIdentities,
         onDirty = { semTextIndexDirty = true },
     )
 
-    private fun encodeMetadataEntry(
+    private suspend fun encodeMetadataEntry(
         track: TrackDescriptor,
         target: VectorIndex?,
-        metadata: String,
+        metadata: () -> String,
         identity: () -> String,
         identities: IdentityDigests,
         onDirty: () -> Unit,
@@ -1908,12 +1983,15 @@ internal class DefaultSimilarityEngine(
         val encoder = textEncoder ?: return false
         val indexTarget = target ?: return false
         if (track.id in indexTarget) return false
-        if (metadata.isBlank()) return false
+        val input = metadata()
+        if (input.isBlank()) return false
         // An album's tracks (or artist-less tracks sharing metadata/semantic metadata) reuse cached output (2d).
-        val vector = cachedTextEncode(metadata)?.copyOf()
-            ?: runCatching { encoder.encode(metadata) }.getOrNull()
-                ?.also { if (it.size == TextEncoder.TEXT_DIM) cacheTextEncode(metadata, it.copyOf()) }
-            ?: return false
+        val vector = cachedTextEncode(input)?.copyOf() ?: run {
+            if (!ensureTextEncoder()) return false
+            runCatching { encoder.encode(input) }.getOrNull()
+                ?.also { if (it.size == TextEncoder.TEXT_DIM) cacheTextEncode(input, it.copyOf()) }
+                ?: return false
+        }
         if (vector.size != TextEncoder.TEXT_DIM) return false
         return runCatching { indexTarget.upsert(track.id, vector) }
             .onSuccess {
@@ -2017,7 +2095,7 @@ internal class DefaultSimilarityEngine(
     private fun TrackDescriptor.audioFailureIdentity(): String = audioFailureIdentity(ContainerPaths.relative(audioUri))
 
     private fun TrackDescriptor.audioFailureIdentity(uri: String?): String = vectorIdentity(
-        AUDIO_FAILURE_IDENTITY_VERSION,
+        (backend as? DecoderRevision)?.failureRevision ?: AUDIO_FAILURE_IDENTITY_VERSION,
         uri,
         durationMs?.toString(),
         sourceRevision,
@@ -2132,7 +2210,7 @@ internal class DefaultSimilarityEngine(
     }
 
     private fun hasRememberedAudioFailure(track: TrackDescriptor): Boolean =
-        audioFailureIdentities.matches(track.id, track.audioFailureIdentity())
+        track.id in audioFailureIdentities && audioFailureIdentities.matches(track.id, track.audioFailureIdentity())
 
     private fun rememberAudioFailure(track: TrackDescriptor) {
         val identity = track.audioFailureIdentity()
@@ -2404,17 +2482,19 @@ internal class DefaultSimilarityEngine(
                 meta = TrackMeta(null, null, null, null, null),
             )
         }
-        // A descriptor depends on the artist credits, the foreign-entity script guard, and (for the adapter
-        // fallback when the artist is absent from the pack or guarded against a foreign-script homonym) the text
-        // vector, so tracks sharing these share the decoded vector without re-reading the pack.
+        // A confident, script-compatible pack match depends only on the entity. Only the
+        // adapter fallback reads text. Never reuse the descriptor of a foreign-script homonym.
         var hub: HubAnswer? = null
-        val snapshot = SmartSnapshot.build(
-            withEnergy(rows),
+        val withEnergy = withEnergy(rows)
+        fun build() = SmartSnapshot.build(
+            withEnergy,
             batchDotProducts,
             scratchRows,
             descriptorKeyOf = { row ->
                 knownTracks[row.id]?.let { track ->
-                    DescriptorKey(track.artist, track.artists.firstOrNull(), track.isForeignPackEntity(), row.textRow)
+                    val entity = artistKnowledge?.entity(track.artist, track.artists.firstOrNull())
+                    if (entity != null && !track.isForeignPackEntity()) entity
+                    else DescriptorKey(row.textRow)
                 }
             },
             descriptorOf = { row ->
@@ -2422,12 +2502,15 @@ internal class DefaultSimilarityEngine(
                     if (track.isForeignPackEntity()) {
                         artistKnowledge?.adapterDescriptor(row.text)
                     } else {
-                        artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull(), row.text)
+                        artistKnowledge?.descriptor(track.artist, track.artists.firstOrNull())
+                            ?: artistKnowledge?.adapterDescriptor(row.text)
                     }
                 }
             },
             hubPenaltyOf = if (config.backgroundHub) { ids -> hubPenaltyFor(ids).let { (answer, penalty) -> hub = answer; penalty } } else null,
-        ) ?: return null
+        )
+        val knowledge = artistKnowledge
+        val snapshot = (if (knowledge == null) build() else knowledge.forManyTracks(::build)) ?: return null
         val built = hub
         // A hub computed inline (no kept one fitted these rows) is kept for the next build over the same rows.
         if (built != null && built.exact && hubCache?.key != built.key) {
@@ -2629,6 +2712,39 @@ internal class DefaultSimilarityEngine(
         // death leaves the semantic head unloaded (it loads only for new tracks or novelty mixes), and SMART would
         // otherwise plan without energy until something else loaded it.
         return applyLibraryEnergy(rows, semanticCache, energies)
+    }
+
+    /**
+     * The 27 scores of the tracks [Arrange][io.github.nikitasud.latentjam.smart.chain.Arrange] puts in order. The launch
+     * brings back one energy number per track, not these, and then nothing loads the head in a fully analysed library:
+     * without this the opening stayed in its first order until a new track came in. The head is small (42 KB) and eleven
+     * rows take well under a millisecond. They stay out of [semanticCache]: its size keys the snapshot, and a loaded head
+     * classifies the whole library when the next one is built. While analysis runs a model, the press does not wait.
+     */
+    private suspend fun openingProfiles(
+        snapshot: SmartSnapshot,
+        plan: List<Int>,
+        history: List<SmartHistoryEvent>,
+    ): Map<TrackId, FloatArray> {
+        if (plan.size < OPENING_PROFILES || history.size < 2) return emptyMap()
+        val out = HashMap<TrackId, FloatArray>()
+        val missing = ArrayList<Pair<TrackId, FloatArray>>()
+        for (row in plan.take(OPENING_PROFILES)) {
+            val id = snapshot.tracks[row].id
+            val known = semanticCache[id]
+            if (known != null) out[id] = known.copyScores() else missing += id to (index.vector(id) ?: return emptyMap())
+        }
+        if (missing.isEmpty() || !inference.tryLock()) return out
+        try {
+            if (backend.loadSemanticModel().isFailure) return out
+            val outputs = backend.classify(missing.map { it.second }).getOrNull()?.takeIf { it.size == missing.size } ?: return out
+            for (i in missing.indices) {
+                TrackSemantics.fromModelOutput(outputs[i])?.let { out[missing[i].first] = it.copyScores() }
+            }
+        } finally {
+            inference.unlock()
+        }
+        return out
     }
 
     /** Classifies [missing] audio vectors into [semanticCache]; rows the head rejects stay absent. */
@@ -2836,15 +2952,10 @@ internal class DefaultSimilarityEngine(
         val generation: Long,
         val upcoming: List<TrackDescriptor> = emptyList(),
     )
-    /** Everything a snapshot row's descriptor is read from; the text row compares by its exact floats. */
-    private class DescriptorKey(
-        val artist: String?,
-        val primaryArtist: String?,
-        val foreign: Boolean,
-        val text: StoredVectorRow?,
-    ) {
+    /** Only used on the adapter path. Equal inputs must have exactly the same floats. */
+    private class DescriptorKey(val text: StoredVectorRow?) {
         private val hash: Int = run {
-            var h = ((artist?.hashCode() ?: 0) * 31 + (primaryArtist?.hashCode() ?: 0)) * 31 + foreign.hashCode()
+            var h = 17
             if (text != null) for (d in 0 until text.size) h = 31 * h + text[d].toRawBits()
             h
         }
@@ -2853,7 +2964,6 @@ internal class DefaultSimilarityEngine(
 
         override fun equals(other: Any?): Boolean {
             if (other !is DescriptorKey || other.hash != hash) return false
-            if (other.artist != artist || other.primaryArtist != primaryArtist || other.foreign != foreign) return false
             val a = text
             val b = other.text
             if (a == null || b == null) return a == null && b == null
@@ -2918,6 +3028,9 @@ internal class DefaultSimilarityEngine(
 
         const val AUDIO_IDENTITY_VERSION = "audio-v1"
         private val HUB_RETRY_AFTER = kotlin.time.Duration.parse("5m")
+        /** The ten tracks [io.github.nikitasud.latentjam.smart.chain.Arrange] orders and the one after them. */
+        private const val OPENING_PROFILES = 11
+        private val TEXT_ENCODER_RETRY_GAP = kotlin.time.Duration.parse("30s")
         /**
          * Tracks analysed in one window (duration unknown or at most 10 s): from 0.9.4 a window decoded short is
          * repeated to its length instead of zero-padded ([WindowCoverage]), so only these rows are analysed again.

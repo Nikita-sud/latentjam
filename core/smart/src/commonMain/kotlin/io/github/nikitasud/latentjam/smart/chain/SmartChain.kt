@@ -321,6 +321,7 @@ internal class SmartChain(
      * changes. See ChainTuning.
      */
     private val tuning: ChainTuning = ChainTuning(),
+    private val deferPersonalChanged: Boolean = false,
 ) {
 
     init {
@@ -545,6 +546,11 @@ internal class SmartChain(
                 it.present(seedRow) && snapshot.semanticText?.present(seedRow) == true
         }
 
+        // Only the opening plan with habits enabled. Preserve explicitly grouped playlists.
+        val listening = if (credits != null && personal != null && companions.groupsOf(seedRow).isEmpty()) {
+            ListeningContext.build(snapshot, seedRow, historyEvents, tuning.artistRunPenalty > 0f)
+        } else null
+
         // A pool position still in the running this hop: not already picked, and past the artist
         // cap and repeated-title filters. Shared by the scoring loop and the tail re-anchor
         // so the niche count sees exactly the candidates the scorer would.
@@ -559,16 +565,24 @@ internal class SmartChain(
         var intentMovedThisHop = false
         while (chain.size < length) {
             var adjustment: FloatArray? = null
+            var separateSound = false
+            var textOnly: FloatArray? = null
             intentMovedThisHop = false
             if (continueAfterExhaustion) {
                 // Exclusions are track ids (snapshot rows), never positions in a changing pool.
-                val unavailable = HashSet<Int>(excludedRows)
-                unavailable.add(seedRow)
-                for (row in snapshot.tracks.indices) {
-                    val meta = snapshot.tracks[row].meta
-                    if (!eligibleRows[row] || row in used || meta.titleArtistKey in seenTitles ||
-                        (tuning.artistQueueCap && meta.artists.any { (artistPlays[it] ?: 0) >= ChainConfig.CHAIN_ARTIST_QUEUE_CAP })
-                    ) unavailable.add(row)
+                // All consumers except a live predictor only test membership. Avoid classifying
+                // every row per hop, especially for large libraries with a narrow shortlist.
+                val unavailable = object : AbstractSet<Int>() {
+                    override fun contains(element: Int): Boolean {
+                        if (element !in snapshot.tracks.indices) return false
+                        if (element == seedRow || element in excludedRows || !eligibleRows[element] || element in used) return true
+                        val meta = snapshot.tracks[element].meta
+                        if (meta.titleArtistKey in seenTitles) return true
+                        return tuning.artistQueueCap &&
+                            meta.artists.any { (artistPlays[it] ?: 0) >= ChainConfig.CHAIN_ARTIST_QUEUE_CAP }
+                    }
+                    override fun iterator(): Iterator<Int> = snapshot.tracks.indices.asSequence().filter(::contains).iterator()
+                    override val size: Int get() = snapshot.tracks.indices.count(::contains)
                 }
                 fun closeRows(reference: Int): Set<Int> {
                     if (reference != closeTo || ring != closeToRing) {
@@ -630,7 +644,9 @@ internal class SmartChain(
                 ) {
                     val evidence = intentAffinity?.takeIf { it.reference == intentRow }
                         ?: IntentAffinity(intentRow, cosinesFor(intentRow).audio, credits).also { intentAffinity = it }
+                    separateSound = chain.isEmpty() && intentRow == seedRow && anchorRow == seedRow
                     adjustment = evidence.adjustment(poolRows, zSeed, text)
+                    if (separateSound) textOnly = evidence.adjustment(poolRows, zSeed, text, true)
                 }
             }
             // Previous-pick-relative semantic z: recomputed each hop against the current anchor.
@@ -644,7 +660,9 @@ internal class SmartChain(
             // is spent, so the seed-anchored gravity + semantic-seed terms re-anchor to the chain's
             // own centroid (keeping SEED_KEEP of the intent). Recomputed per hop; hops before
             // MIN_IDX, and any hop that never exhausts, leave the score byte-identical.
-            var effSeed: FloatArray? = if (continueAfterExhaustion) snapshot.centeredAudio.row(intentRow) else null
+            // The cached reference already holds the exact centred dot for every row.
+            val intentDots = if (continueAfterExhaustion) cosinesFor(intentRow).audio else null
+            var effSeed: FloatArray? = null
             var zSeedActive = zSeed
             if (!continueAfterExhaustion && Reanchor.ENABLED && seedRow >= 0 && chain.size >= Reanchor.MIN_IDX) {
                 var onNiche = 0
@@ -708,345 +726,382 @@ internal class SmartChain(
             // The sound-floor probe, gate and score all ask for the same dot product. Compute it
             // once per pool position; the scalar accumulation and every comparison stay unchanged.
             val previousAudio = if (tuning.soundFloor.isFinite()) FloatArray(pool.size) { Float.NaN } else null
+            val anchorQuery = if (anchorRow == intentRow && intentDots != null) null else snapshot.centeredAudio.row(anchorRow)
             fun anchorCosine(i: Int): Float {
+                if (anchorQuery == null) return checkNotNull(intentDots)[pool[i]]
                 val cached = previousAudio?.get(i)
                 if (cached != null && !cached.isNaN()) return cached
-                return snapshot.centeredCosine(anchorRow, pool[i]).also { previousAudio?.set(i, it) }
+                return snapshot.centeredAudio.dotWith(anchorQuery, pool[i]).also { previousAudio?.set(i, it) }
             }
             // Sound floor: the same, on the audio cosine to the previous pick.
             fun inSound(i: Int): Boolean = anchorCosine(i) >= tuning.soundFloor
             val soundGated = tuning.soundFloor.isFinite() && pool.indices.any { isEligible(it) && inSound(it) }
 
-            var bestIndex = -1
-            var bestScore = Float.NEGATIVE_INFINITY
-            var bestTerms: FloatArray? = null
-            val rerankWeights = tuning.rerankWeights
-            val features = if (rerankWeights != null || trace != null) FloatArray(Rerank.FEATURES) else null
-            val referenceRow = if (continueAfterExhaustion) intentRow else seedRow
-            val scored = if (trace != null) FloatArray(pool.size * PickTrace.CANDIDATE_WIDTH) else null
-            var scoredSize = 0
-            val bestCompanionIndexes = IntArray(seedCompanionGroups.size) { -1 }
-            val bestCompanionScores = FloatArray(seedCompanionGroups.size) {
-                Float.NEGATIVE_INFINITY
-            }
-            // Every candidate is scored first, then picked: the run penalty is sized by the hop's spread.
-            val hopScores = FloatArray(pool.size)
-            val hopScored = BooleanArray(pool.size)
-            val hopTerms = if (trace != null) arrayOfNulls<FloatArray>(pool.size) else null
-            // The personal stage's inputs: K (the keep-together command) and R (the recency penalty) per candidate.
-            val staged = personal != null || affinity != null
-            val keep = if (staged) FloatArray(pool.size) else null
-            val recencyLoss = if (personal != null) FloatArray(pool.size) else null
-            for (i in pool.indices) {
-                if (!isEligible(i)) continue
-                if (styleGated && !inStyle(i)) continue
-                if (soundGated && !inSound(i)) continue
-                val row = pool[i]
-                val meta = snapshot.tracks[row].meta
-
-                val scorerTerm = ChainConfig.SCORER_SQUASH * tanh(logits[i] / ChainConfig.SCORER_TEMP)
-                var score = scorerTerm
-                val anchorCos = anchorCosine(i)
-                score += ChainConfig.COSINE_BLEND_WEIGHT * anchorCos
-                // Seed gravity toward the user's actual pick — or, on an exhausted tail hop, toward
-                // the re-anchored effective seed (effSeed).
-                val seedCos = seedGravityCos(effSeed, seedRow, row)
-                score += seedPull * ChainConfig.CHAIN_SEED_GRAVITY * seedCos
-                // Semantic gravity/blend: same shape as the audio terms, in the descriptor+text
-                // spaces and pool-normalized (see zSeed/zPrev construction). Zero when the seed or
-                // anchor has no semantic vector or too few pool members do, leaving score unchanged.
-                // zSeedActive == zSeed except on an exhausted tail hop (medoid reference). A bonus
-                // needs the candidate to sound like its reference (soundBackedZ).
-                var semantic = seedPull * ChainConfig.SEM_CHAIN_SEED_GRAVITY * soundBackedZ(zSeedActive[i], seedCos) +
-                    ChainConfig.SEM_CHAIN_PREV_BLEND * soundBackedZ(zPrev[i], anchorCos)
-                if (adjustment != null) semantic += seedPull * adjustment[i]
-                score += if (tuning.semanticWeight == 1f) semantic else tuning.semanticWeight * semantic
-                // Typicality: the axis centering removes. Off (0f) unless the caller opts in, so
-                // the recorded parity fixtures and every shipped queue are unchanged by default.
-                if (typicalityWeight != 0f) {
-                    score += typicalityWeight * snapshot.typicality[row]
+            // The three provisional first picks see exactly the same context and pool.
+            // Only the selected pass records traces or contributes personal-change evidence.
+            var openingZ: FloatArray? = null
+            fun chooseEvidence(mode: OpeningEvidence, probe: Boolean): Int? {
+                val activeAdjustment = if (separateSound && mode.intent) textOnly else adjustment
+                var bestIndex = -1
+                var bestScore = Float.NEGATIVE_INFINITY
+                var bestTerms: FloatArray? = null
+                val rerankWeights = tuning.rerankWeights
+                val features = if (rerankWeights != null || trace != null) FloatArray(Rerank.FEATURES) else null
+                val referenceRow = if (continueAfterExhaustion) intentRow else seedRow
+                val scored = if (trace != null) FloatArray(pool.size * PickTrace.CANDIDATE_WIDTH) else null
+                var scoredSize = 0
+                val bestCompanionIndexes = IntArray(seedCompanionGroups.size) { -1 }
+                val bestCompanionScores = FloatArray(seedCompanionGroups.size) {
+                    Float.NEGATIVE_INFINITY
                 }
-                // The listener's own "keep these together": a nudge for candidates sharing a
-                // marked group with the current anchor, weighted by how SPECIFIC the smallest
-                // shared group is. No groups — no term, see COMPANION_BONUS. As points, below.
-                if (points == null && companions.sharesGroup(anchorRow, row)) {
-                    val bonus = tuning.companionBonus * companions.weight(anchorRow, row)
-                    score += bonus
-                    keep?.let { it[i] += bonus }
-                }
-                if (softNeighbourhood && row in hopNearby) score += tuning.neighbourhoodBonus
-                tuning.coreBonus?.let { score += it(row) }
-                var multiplier = MetadataRerank.adjustMultiplier(anchorMeta, meta)
-                    .coerceIn(ChainConfig.MULTIPLIER_MIN, ChainConfig.MULTIPLIER_MAX)
-                if (tuning.durationSanity) {
-                    multiplier *= durationSanityMultiplier(meta.durationMs)
-                }
-                multiplier *= MetadataRerank.seedIntentMultiplier(
-                    seedGenres = seedGenres,
-                    poolSupport = seedGenreSupport,
-                    seedFamilyPicks = seedFamilyPicks,
-                    candidate = meta,
-                )
-                // Outside the session, novelty is still a prior, decaying back to neutral over 90
-                // days. Inside the session it is an exclusion applied at pool construction (see
-                // sessionExclusions), so this multiplier only orders rows that survived that
-                // exclusion — including any the starvation guard re-admitted.
-                // The same multiplier without recency, for the personal stage's counterfactual R(B) (after the clamps).
-                var withoutRecency = multiplier
-                multiplier *= recency.multiplier(snapshot.tracks[row].id)
-                // Only the pool's audio channel carries a hub correction (HUB_PENALTY_BETA); the descriptor
-                // and theme channels do not, so the dense cinematic/game/anime cluster leaks into chains
-                // from sparse seeds unless damped here.
-                if (meta.isHub && !anchorMeta.isHub) {
-                    multiplier = (multiplier * ChainConfig.HUB_CHAIN_DAMP)
-                        .coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
-                    withoutRecency = (withoutRecency * ChainConfig.HUB_CHAIN_DAMP).coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
-                }
-                multiplier = (multiplier * energySmoothness(anchorRow, row))
-                    .coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
-                if (recencyLoss != null) {
-                    withoutRecency = (withoutRecency * energySmoothness(anchorRow, row)).coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
-                    recencyLoss[i] = ln(withoutRecency) - ln(multiplier)
-                }
-                val beforeMultiplier = score
-                score += ln(multiplier)
-                val beforePenalty = score
-                if (meta.artists.isNotEmpty()) {
-                    score -= ChainConfig.CHAIN_ARTIST_REPEAT_PENALTY *
-                        recentArtists.count { recent -> recent.any { it in meta.artists } }
-                }
-                val artistPenalty = score - beforePenalty
-                var correction = 0f
-                if (features != null) {
-                    Rerank.features(
-                        snapshot, features, row, anchorRow, referenceRow, seedRow, anchorCos, seedCos, scorerTerm,
-                        sameArtist = meta.sharesArtistWith(anchorMeta),
-                        inNeighbourhood = row in hopNearby,
-                    )
-                    if (rerankWeights != null) correction = Rerank.term(rerankWeights, features)
-                    if (scored != null) {
-                        scored[scoredSize++] = row.toFloat()
-                        scored[scoredSize++] = score
-                        scored[scoredSize++] = correction
-                        features.copyInto(scored, scoredSize)
-                        scoredSize += Rerank.FEATURES
-                    }
-                    score += correction
-                }
-                hopScores[i] = score
-                hopScored[i] = true
-                if (hopTerms != null) {
-                    val previousTerm = ChainConfig.COSINE_BLEND_WEIGHT * anchorCos
-                    val seedTerm = seedPull * ChainConfig.CHAIN_SEED_GRAVITY * seedCos
-                    val semanticTerm = if (tuning.semanticWeight == 1f) semantic else tuning.semanticWeight * semantic
-                    hopTerms[i] = floatArrayOf(
-                        scorerTerm, previousTerm, seedTerm, semanticTerm, ln(multiplier), artistPenalty,
-                        beforeMultiplier - scorerTerm - previousTerm - seedTerm - semanticTerm, correction,
-                    )
-                }
-            }
-            // A run of one artist: the next of its tracks in a row gives up runLength spreads of this
-            // hop's scores per unit of the penalty, so it still wins when it clearly fits best.
-            val runPenalised = tuning.artistRunPenalty > 0f && runLength > 0
-            val themeBonus = if ((tuning.theme?.bonus ?: 0f) > 0f) themeRanking(intentRow).let { themeZ } else null
-            val hygiene = tuning.hygiene
-            val spread = if (runPenalised || points != null || classRows != null || (themeBonus != null && !tuning.engineB) || hygiene > 0f) {
-                scoreSpread(hopScores, hopScored)
-            } else {
-                0f
-            }
-            // The queue theme as a prior: a candidate gains the theme's z-score times ThemePool.bonus spreads
-            // (engine B: times a fixed unit, not this hop's spread).
-            val themeUnit = if (tuning.engineB) ChainConfig.ENGINE_B_THEME_UNIT else spread
-            if (themeBonus != null && themeUnit > 0f) {
-                val bonus = tuning.theme!!.bonus * themeUnit
+                // Every candidate is scored first, then picked: the run penalty is sized by the hop's spread.
+                val contextScores = if (listening != null && activeAdjustment != null && intentRow == seedRow) {
+                    FloatArray(pool.size)
+                } else null
+                val hopScores = FloatArray(pool.size)
+                val hopScored = BooleanArray(pool.size)
+                val hopTerms = if (trace != null) arrayOfNulls<FloatArray>(pool.size) else null
+                // The personal stage's inputs: K (the keep-together command) and R (the recency penalty) per candidate.
+                val staged = personal != null || affinity != null
+                val keep = if (staged) FloatArray(pool.size) else null
+                val recencyLoss = if (personal != null) FloatArray(pool.size) else null
                 for (i in pool.indices) {
-                    if (!hopScored[i]) continue
-                    val paid = bonus * themeBonus[pool[i]]
-                    hopScores[i] += paid
-                    hopTerms?.get(i)?.let { it[6] += paid }
-                }
-            }
-            // Hygiene (ChainConfig.CHAIN_HYGIENE): a jarring kind and an odd length each cost one unit; like the kinds,
-            // a length jars only after a seed of ordinary length (a long mix or a sketch seed keeps its own kind).
-            if (hygiene > 0f && spread > 0f) {
-                val unit = hygiene * spread
-                for (i in pool.indices) {
-                    if (!hopScored[i]) continue
-                    var paid = if (classRows?.get(pool[i]) == true) unit else 0f
-                    val ms = snapshot.tracks[pool[i]].meta.durationMs
-                    if (seedLengthOrdinary && ms != null && ms > 0 && (ms < ChainConfig.HYGIENE_SHORT_MS || ms > ChainConfig.HYGIENE_LONG_MS)) paid += unit
-                    if (paid > 0f) {
-                        hopScores[i] -= paid
-                        hopTerms?.get(i)?.let { it[6] -= paid }
-                    }
-                }
-            }
-            // Jarring kinds (QueueClasses): soft, sized by this hop's spread like the run penalty.
-            if (classRows != null && spread > 0f) {
-                val paid = tuning.queueClasses!!.lambda * spread
-                for (i in pool.indices) {
-                    if (hopScored[i] && classRows[pool[i]]) {
-                        hopScores[i] -= paid
-                        hopTerms?.get(i)?.let { it[6] -= paid }
-                    }
-                }
-            }
-            if (runPenalised) {
-                val penalty = tuning.artistRunPenalty * runLength * spread
-                if (penalty > 0f) {
-                    for (i in pool.indices) {
-                        if (hopScored[i] && snapshot.tracks[pool[i]].meta.hasArtist(runArtist)) {
-                            // Within a marked playlist the run is the listener's own, as far as the playlist is
-                            // specific: a small one lifts the penalty almost entirely, a broad one keeps most of it.
-                            val paid = if (points != null && companions.sharesGroup(anchorRow, pool[i])) {
-                                penalty * (1f - companions.weight(anchorRow, pool[i]))
-                            } else {
-                                penalty
-                            }
-                            keep?.let { it[i] += penalty - paid }
-                            hopScores[i] -= paid
-                            hopTerms?.get(i)?.let { it[5] -= paid }
-                        }
-                    }
-                }
-            }
-            // Marked playlists as points: a candidate that shares one with the previous pick, and one
-            // from a playlist of the reference that has not played for a while, gain spreads of this
-            // hop's scores; nothing is guaranteed (ChainTuning.companionPoints).
-            if (points != null && spread > 0f) {
-                for (i in pool.indices) {
-                    if (!hopScored[i]) continue
+                    if (!isEligible(i)) continue
+                    if (styleGated && !inStyle(i)) continue
+                    if (soundGated && !inSound(i)) continue
                     val row = pool[i]
-                    var comeback = 0f
-                    for (g in comebackGroups.indices) {
-                        if (comebackMisses[g] > 0 && companions.contains(comebackGroups[g], row)) {
-                            comeback = maxOf(comeback, comebackMisses[g] * companions.specificity(comebackGroups[g]))
-                        }
+                    val meta = snapshot.tracks[row].meta
+
+                    val scorerTerm = ChainConfig.SCORER_SQUASH * tanh(logits[i] / ChainConfig.SCORER_TEMP)
+                    var score = scorerTerm
+                    val anchorCos = anchorCosine(i)
+                    score += ChainConfig.COSINE_BLEND_WEIGHT * anchorCos
+                    // Seed gravity toward the user's actual pick — or, on an exhausted tail hop, toward
+                    // the re-anchored effective seed (effSeed).
+                    val seedCos = intentDots?.get(row) ?: seedGravityCos(effSeed, seedRow, row)
+                    score += seedPull * ChainConfig.CHAIN_SEED_GRAVITY * seedCos
+                    // Semantic gravity/blend: same shape as the audio terms, in the descriptor+text
+                    // spaces and pool-normalized (see zSeed/zPrev construction). Zero when the seed or
+                    // anchor has no semantic vector or too few pool members do, leaving score unchanged.
+                    // zSeedActive == zSeed except on an exhausted tail hop (medoid reference). A bonus
+                    // needs the candidate to sound like its reference (soundBackedZ).
+                    var semantic = seedPull * ChainConfig.SEM_CHAIN_SEED_GRAVITY * soundBackedZ(zSeedActive[i], seedCos) +
+                        ChainConfig.SEM_CHAIN_PREV_BLEND * soundBackedZ(zPrev[i], anchorCos)
+                    if (activeAdjustment != null) semantic += seedPull * activeAdjustment[i]
+                    if (contextScores != null && listening != null) {
+                        val addition = seedPull * listening.adjustment(row, first = chain.isEmpty())
+                        semantic += addition
+                        contextScores[i] = addition * tuning.semanticWeight
                     }
-                    val together = if (companions.sharesGroup(anchorRow, row)) companions.weight(anchorRow, row) else 0f
-                    // The comeback is bounded at one spread (owner): it cannot pull an arbitrarily dissimilar member.
-                    val bonus = (points.together * together + minOf(points.comeback * comeback, CompanionPoints.COMEBACK_CAP)) * spread
-                    if (bonus != 0f) {
+                    score += if (tuning.semanticWeight == 1f) semantic else tuning.semanticWeight * semantic
+                    // Typicality: the axis centering removes. Off (0f) unless the caller opts in, so
+                    // the recorded parity fixtures and every shipped queue are unchanged by default.
+                    if (typicalityWeight != 0f) {
+                        score += typicalityWeight * snapshot.typicality[row]
+                    }
+                    // The listener's own "keep these together": a nudge for candidates sharing a
+                    // marked group with the current anchor, weighted by how SPECIFIC the smallest
+                    // shared group is. No groups — no term, see COMPANION_BONUS. As points, below.
+                    if (points == null && companions.sharesGroup(anchorRow, row)) {
+                        val bonus = tuning.companionBonus * companions.weight(anchorRow, row)
+                        score += bonus
                         keep?.let { it[i] += bonus }
-                        hopScores[i] += bonus
-                        hopTerms?.get(i)?.let { it[6] += bonus }
+                    }
+                    if (softNeighbourhood && row in hopNearby) score += tuning.neighbourhoodBonus
+                    tuning.coreBonus?.let { score += it(row) }
+                    var multiplier = MetadataRerank.adjustMultiplier(anchorMeta, meta)
+                        .coerceIn(ChainConfig.MULTIPLIER_MIN, ChainConfig.MULTIPLIER_MAX)
+                    if (tuning.durationSanity) {
+                        multiplier *= durationSanityMultiplier(meta.durationMs)
+                    }
+                    multiplier *= MetadataRerank.seedIntentMultiplier(
+                        seedGenres = seedGenres,
+                        poolSupport = seedGenreSupport,
+                        seedFamilyPicks = seedFamilyPicks,
+                        candidate = meta,
+                    )
+                    // Outside the session, novelty is still a prior, decaying back to neutral over 90
+                    // days. Inside the session it is an exclusion applied at pool construction (see
+                    // sessionExclusions), so this multiplier only orders rows that survived that
+                    // exclusion — including any the starvation guard re-admitted.
+                    // The same multiplier without recency, for the personal stage's counterfactual R(B) (after the clamps).
+                    var withoutRecency = multiplier
+                    multiplier *= recency.multiplier(snapshot.tracks[row].id)
+                    // Only the pool's audio channel carries a hub correction (HUB_PENALTY_BETA); the descriptor
+                    // and theme channels do not, so the dense cinematic/game/anime cluster leaks into chains
+                    // from sparse seeds unless damped here.
+                    if (meta.isHub && !anchorMeta.isHub) {
+                        multiplier = (multiplier * ChainConfig.HUB_CHAIN_DAMP)
+                            .coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
+                        withoutRecency = (withoutRecency * ChainConfig.HUB_CHAIN_DAMP).coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
+                    }
+                    multiplier = (multiplier * energySmoothness(anchorRow, row))
+                        .coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
+                    if (recencyLoss != null) {
+                        withoutRecency = (withoutRecency * energySmoothness(anchorRow, row)).coerceAtLeast(ChainConfig.MULTIPLIER_MIN)
+                        recencyLoss[i] = ln(withoutRecency) - ln(multiplier)
+                    }
+                    val beforeMultiplier = score
+                    score += ln(multiplier)
+                    val beforePenalty = score
+                    if (meta.artists.isNotEmpty()) {
+                        score -= ChainConfig.CHAIN_ARTIST_REPEAT_PENALTY *
+                            recentArtists.count { recent -> recent.any { it in meta.artists } }
+                    }
+                    val artistPenalty = score - beforePenalty
+                    var correction = 0f
+                    if (features != null) {
+                        Rerank.features(
+                            snapshot, features, row, anchorRow, referenceRow, seedRow, anchorCos, seedCos, scorerTerm,
+                            sameArtist = meta.sharesArtistWith(anchorMeta),
+                            inNeighbourhood = row in hopNearby,
+                        )
+                        if (rerankWeights != null) correction = Rerank.term(rerankWeights, features)
+                        if (scored != null) {
+                            scored[scoredSize++] = row.toFloat()
+                            scored[scoredSize++] = score
+                            scored[scoredSize++] = correction
+                            features.copyInto(scored, scoredSize)
+                            scoredSize += Rerank.FEATURES
+                        }
+                        score += correction
+                    }
+                    hopScores[i] = score
+                    hopScored[i] = true
+                    if (hopTerms != null) {
+                        val previousTerm = ChainConfig.COSINE_BLEND_WEIGHT * anchorCos
+                        val seedTerm = seedPull * ChainConfig.CHAIN_SEED_GRAVITY * seedCos
+                        val semanticTerm = if (tuning.semanticWeight == 1f) semantic else tuning.semanticWeight * semantic
+                        hopTerms[i] = floatArrayOf(
+                            scorerTerm, previousTerm, seedTerm, semanticTerm, ln(multiplier), artistPenalty,
+                            beforeMultiplier - scorerTerm - previousTerm - seedTerm - semanticTerm, correction,
+                        )
                     }
                 }
-            }
-            for (i in pool.indices) {
-                if (!hopScored[i]) continue
-                val score = hopScores[i]
-                if (score > bestScore) {
-                    bestScore = score
-                    bestIndex = i
-                    if (hopTerms != null) bestTerms = hopTerms[i]
+                // A run of one artist: the next of its tracks in a row gives up runLength spreads of this
+                // hop's scores per unit of the penalty, so it still wins when it clearly fits best.
+                val runPenalised = tuning.artistRunPenalty > 0f && runLength > 0
+                val themeBonus = if ((tuning.theme?.bonus ?: 0f) > 0f) themeRanking(intentRow).let {
+                    if (separateSound && mode.theme) {
+                        openingZ ?: tuning.theme!!.openingScores(snapshot.size, checkNotNull(themeColumns)).also { openingZ = it }
+                    } else themeZ
+                } else null
+                val hygiene = tuning.hygiene
+                val spread = if (runPenalised || points != null || classRows != null || (themeBonus != null && !tuning.engineB) || hygiene > 0f) {
+                    scoreSpread(hopScores, hopScored)
+                } else {
+                    0f
                 }
-                for (group in companions.groupsOf(pool[i])) {
-                    val position = quotaPositionByGroup[group]
-                    if (position >= 0 && score > bestCompanionScores[position]) {
-                        bestCompanionScores[position] = score
-                        bestCompanionIndexes[position] = i
-                    }
-                }
-            }
-            if (bestIndex < 0) break
-
-            // The quota hop: see COMPANION_QUOTA_STRIDE. Falls through to the normal pick when
-            // the seed has no marked groups or no member survived this hop's eligibility.
-            val quotaHop = points == null && seedCompanionGroups.isNotEmpty() &&
-                (chain.size + 1) % ChainConfig.COMPANION_QUOTA_STRIDE == 0
-            var chosenIndex = bestIndex
-            if (quotaHop) {
-                for (offset in seedCompanionGroups.indices) {
-                    val position = (nextQuotaGroupPosition + offset) % seedCompanionGroups.size
-                    val companionIndex = bestCompanionIndexes[position]
-                    // Competitive quota: the group is guaranteed representation only while its
-                    // champion remains objectively close to the best candidate. A thematic
-                    // relative that no longer resembles the walk does not get forced in.
-                    if (companionIndex >= 0 &&
-                        bestCompanionScores[position] >= bestScore - tuning.quotaMargin
-                    ) {
-                        chosenIndex = companionIndex
-                        nextQuotaGroupPosition = (position + 1) % seedCompanionGroups.size
-                        break
-                    }
-                }
-            }
-
-            // The personal stage (PLAN_PERSONAL v2 §1, v6): δ and the mask M come from the mask core (the shipped score
-            // without the keep-together command and, as novelty, without recency); rows in M gain t (and a strong habit's
-            // recency relief), rows outside keep the shipped score unless a tier-2 habit that passes the cluster guard
-            // reaches them (within δ_habit). Without additions the pick is the shipped one, bit for bit. The quota's
-            // picks are the core's and stand (G), and so does a keep-together pick (K > 0): no habit outvotes it.
-            if (staged && chosenIndex == bestIndex) {
-                val kept = keep!![bestIndex] > 0f
-                val novelty = personal?.recencyMode != io.github.nikitasud.latentjam.smart.personal.RecencyMode.CREDIT
-                val mask = FloatArray(pool.size) { i ->
-                    if (!hopScored[i]) 0f else hopScores[i] - keep!![i] + (if (novelty && recencyLoss != null) recencyLoss[i] else 0f)
-                }
-                val delta = PersonalTerm.delta(mask, hopScored)
-                if (delta > 0f) {
-                    var bestMask = Float.NEGATIVE_INFINITY
-                    for (i in pool.indices) if (hopScored[i] && mask[i] > bestMask) bestMask = mask[i]
-                    val additions = FloatArray(pool.size)
-                    val reach = PersonalTerm.HABIT * delta
+                // The queue theme as a prior: a candidate gains the theme's z-score times ThemePool.bonus spreads
+                // (engine B: times a fixed unit, not this hop's spread).
+                val themeUnit = if (tuning.engineB) ChainConfig.ENGINE_B_THEME_UNIT else spread
+                if (themeBonus != null && themeUnit > 0f) {
+                    val bonus = tuning.theme!!.bonus * themeUnit
                     for (i in pool.indices) {
                         if (!hopScored[i]) continue
-                        val inMask = mask[i] >= bestMask - delta
-                        if (!inMask && (personal == null || mask[i] < bestMask - reach)) continue
-                        val row = pool[i]
-                        var t = personal?.addition(anchorRow, row, delta, recencyLoss?.get(i) ?: 0f, row in readmitted, inMask) {
-                            clusterGuard(anchorRow, row)
-                        } ?: 0f
-                        if (inMask && affinity != null) t += (tuning.personalWeight * affinity(row)).coerceIn(-delta, delta)
-                        additions[i] = t
-                    }
-                    var pick = bestIndex
-                    var pickScore = hopScores[bestIndex] + additions[bestIndex]
-                    for (i in pool.indices) {
-                        if (kept) break
-                        if (!hopScored[i] || i == bestIndex) continue
-                        val value = hopScores[i] + additions[i]
-                        if (value > pickScore) {
-                            pick = i
-                            pickScore = value
-                        }
-                    }
-                    chosenIndex = pick
-                    if (pick != bestIndex) personalChanged += pool[pick]
-                    io.github.nikitasud.latentjam.smart.personal.PersonalDiagnostics.hop?.let { hop ->
-                        val gaps = HashMap<TrackId, Float>()
-                        val adds = HashMap<TrackId, Float>()
-                        for (i in pool.indices) if (hopScored[i]) {
-                            gaps[snapshot.tracks[pool[i]].id] = (bestMask - mask[i]) / delta
-                            adds[snapshot.tracks[pool[i]].id] = additions[i]
-                        }
-                        hop(delta, gaps, adds)
-                    }
-                    io.github.nikitasud.latentjam.smart.personal.PersonalDiagnostics.sink?.invoke((bestMask - mask[pick]) / delta, pick != bestIndex)
-                    io.github.nikitasud.latentjam.smart.personal.PersonalDiagnostics.guard?.let { report ->
-                        var total = 0
-                        var passed = 0
-                        for (i in pool.indices) if (hopScored[i] && pool[i] != anchorRow) {
-                            total++
-                            if (clusterGuard(anchorRow, pool[i])) passed++
-                        }
-                        report(passed, total)
+                        val paid = bonus * themeBonus[pool[i]]
+                        hopScores[i] += paid
+                        hopTerms?.get(i)?.let { it[6] += paid }
                     }
                 }
-            }
+                // Hygiene (ChainConfig.CHAIN_HYGIENE): a jarring kind and an odd length each cost one unit; like the kinds,
+                // a length jars only after a seed of ordinary length (a long mix or a sketch seed keeps its own kind).
+                if (hygiene > 0f && spread > 0f) {
+                    val unit = hygiene * spread
+                    for (i in pool.indices) {
+                        if (!hopScored[i]) continue
+                        var paid = if (classRows?.get(pool[i]) == true) unit else 0f
+                        val ms = snapshot.tracks[pool[i]].meta.durationMs
+                        if (seedLengthOrdinary && ms != null && ms > 0 && (ms < ChainConfig.HYGIENE_SHORT_MS || ms > ChainConfig.HYGIENE_LONG_MS)) paid += unit
+                        if (paid > 0f) {
+                            hopScores[i] -= paid
+                            hopTerms?.get(i)?.let { it[6] -= paid }
+                        }
+                    }
+                }
+                // Jarring kinds (QueueClasses): soft, sized by this hop's spread like the run penalty.
+                if (classRows != null && spread > 0f) {
+                    val paid = tuning.queueClasses!!.lambda * spread
+                    for (i in pool.indices) {
+                        if (hopScored[i] && classRows[pool[i]]) {
+                            hopScores[i] -= paid
+                            hopTerms?.get(i)?.let { it[6] -= paid }
+                        }
+                    }
+                }
+                if (runPenalised) {
+                    val penalty = tuning.artistRunPenalty * runLength * spread
+                    if (penalty > 0f) {
+                        for (i in pool.indices) {
+                            if (hopScored[i] && snapshot.tracks[pool[i]].meta.hasArtist(runArtist)) {
+                                // Within a marked playlist the run is the listener's own, as far as the playlist is
+                                // specific: a small one lifts the penalty almost entirely, a broad one keeps most of it.
+                                val paid = if (points != null && companions.sharesGroup(anchorRow, pool[i])) {
+                                    penalty * (1f - companions.weight(anchorRow, pool[i]))
+                                } else {
+                                    penalty
+                                }
+                                keep?.let { it[i] += penalty - paid }
+                                hopScores[i] -= paid
+                                hopTerms?.get(i)?.let { it[5] -= paid }
+                            }
+                        }
+                    }
+                }
+                // Marked playlists as points: a candidate that shares one with the previous pick, and one
+                // from a playlist of the reference that has not played for a while, gain spreads of this
+                // hop's scores; nothing is guaranteed (ChainTuning.companionPoints).
+                if (points != null && spread > 0f) {
+                    for (i in pool.indices) {
+                        if (!hopScored[i]) continue
+                        val row = pool[i]
+                        var comeback = 0f
+                        for (g in comebackGroups.indices) {
+                            if (comebackMisses[g] > 0 && companions.contains(comebackGroups[g], row)) {
+                                comeback = maxOf(comeback, comebackMisses[g] * companions.specificity(comebackGroups[g]))
+                            }
+                        }
+                        val together = if (companions.sharesGroup(anchorRow, row)) companions.weight(anchorRow, row) else 0f
+                        // The comeback is bounded at one spread (owner): it cannot pull an arbitrarily dissimilar member.
+                        val bonus = (points.together * together + minOf(points.comeback * comeback, CompanionPoints.COMEBACK_CAP)) * spread
+                        if (bonus != 0f) {
+                            keep?.let { it[i] += bonus }
+                            hopScores[i] += bonus
+                            hopTerms?.get(i)?.let { it[6] += bonus }
+                        }
+                    }
+                }
+                for (i in pool.indices) {
+                    if (!hopScored[i]) continue
+                    val score = hopScores[i]
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestIndex = i
+                        if (hopTerms != null) bestTerms = hopTerms[i]
+                    }
+                    for (group in companions.groupsOf(pool[i])) {
+                        val position = quotaPositionByGroup[group]
+                        if (position >= 0 && score > bestCompanionScores[position]) {
+                            bestCompanionScores[position] = score
+                            bestCompanionIndexes[position] = i
+                        }
+                    }
+                }
+                if (bestIndex < 0) return null
 
-            val pickedRow = pool[chosenIndex]
-            if (trace != null) {
-                trace(PickTrace(
-                    position = chain.size, row = pickedRow, channel = provenance?.get(pickedRow) ?: "unknown",
-                    intentRow = intentRow, intentMoved = intentMovedThisHop, ring = ring,
-                    inNeighbourhood = pickedRow in hopNearby, neighbourhoodSize = hopNearby.size, poolSize = pool.size,
-                    logit = logits[chosenIndex], terms = if (chosenIndex == bestIndex) bestTerms ?: FloatArray(0) else FloatArray(0),
-                    candidates = scored?.copyOf(scoredSize) ?: FloatArray(0),
-                ))
+                // The quota hop: see COMPANION_QUOTA_STRIDE. Falls through to the normal pick when
+                // the seed has no marked groups or no member survived this hop's eligibility.
+                val quotaHop = points == null && seedCompanionGroups.isNotEmpty() &&
+                    (chain.size + 1) % ChainConfig.COMPANION_QUOTA_STRIDE == 0
+                var chosenIndex = bestIndex
+                if (quotaHop) {
+                    for (offset in seedCompanionGroups.indices) {
+                        val position = (nextQuotaGroupPosition + offset) % seedCompanionGroups.size
+                        val companionIndex = bestCompanionIndexes[position]
+                        // Competitive quota: the group is guaranteed representation only while its
+                        // champion remains objectively close to the best candidate. A thematic
+                        // relative that no longer resembles the walk does not get forced in.
+                        if (companionIndex >= 0 &&
+                            bestCompanionScores[position] >= bestScore - tuning.quotaMargin
+                        ) {
+                            chosenIndex = companionIndex
+                            nextQuotaGroupPosition = (position + 1) % seedCompanionGroups.size
+                            break
+                        }
+                    }
+                }
+
+                // The personal stage (PLAN_PERSONAL v2 §1, v6): δ and the mask M come from the mask core (the shipped score
+                // without the keep-together command and, as novelty, without recency); rows in M gain t (and a strong habit's
+                // recency relief), rows outside keep the shipped score unless a tier-2 habit that passes the cluster guard
+                // reaches them (within δ_habit). Without additions the pick is the shipped one, bit for bit. The quota's
+                // picks are the core's and stand (G), and so does a keep-together pick (K > 0): no habit outvotes it.
+                if (staged && chosenIndex == bestIndex) {
+                    val kept = keep!![bestIndex] > 0f
+                    val novelty = personal?.recencyMode != io.github.nikitasud.latentjam.smart.personal.RecencyMode.CREDIT
+                    val mask = FloatArray(pool.size) { i ->
+                        if (!hopScored[i]) 0f else hopScores[i] - keep!![i] + (if (novelty && recencyLoss != null) recencyLoss[i] else 0f)
+                    }
+                    val delta = PersonalTerm.delta(mask, hopScored)
+                    if (delta > 0f) {
+                        var bestMask = Float.NEGATIVE_INFINITY
+                        for (i in pool.indices) if (hopScored[i] && mask[i] > bestMask) bestMask = mask[i]
+                        val additions = FloatArray(pool.size)
+                        val reach = PersonalTerm.HABIT * delta
+                        for (i in pool.indices) {
+                            if (!hopScored[i]) continue
+                            val inMask = mask[i] >= bestMask - delta
+                            if (!inMask && (personal == null || mask[i] < bestMask - reach)) continue
+                            val row = pool[i]
+                            var t = personal?.addition(anchorRow, row, delta, recencyLoss?.get(i) ?: 0f, row in readmitted, inMask) {
+                                clusterGuard(anchorRow, row)
+                            } ?: 0f
+                            if (inMask && affinity != null) t += (tuning.personalWeight * affinity(row)).coerceIn(-delta, delta)
+                            additions[i] = t
+                        }
+                        var pick = bestIndex
+                        var pickScore = hopScores[bestIndex] + additions[bestIndex]
+                        for (i in pool.indices) {
+                            if (kept) break
+                            if (!hopScored[i] || i == bestIndex) continue
+                            val value = hopScores[i] + additions[i]
+                            if (value > pickScore) {
+                                pick = i
+                                pickScore = value
+                            }
+                        }
+                        chosenIndex = pick
+                        if (!probe && pick != bestIndex) personalChanged += pool[pick]
+                        if (!probe) io.github.nikitasud.latentjam.smart.personal.PersonalDiagnostics.hop?.let { hop ->
+                            val gaps = HashMap<TrackId, Float>()
+                            val adds = HashMap<TrackId, Float>()
+                            for (i in pool.indices) if (hopScored[i]) {
+                                gaps[snapshot.tracks[pool[i]].id] = (bestMask - mask[i]) / delta
+                                adds[snapshot.tracks[pool[i]].id] = additions[i]
+                            }
+                            hop(delta, gaps, adds)
+                        }
+                        if (!probe) io.github.nikitasud.latentjam.smart.personal.PersonalDiagnostics.sink?.invoke((bestMask - mask[pick]) / delta, pick != bestIndex)
+                        if (!probe) io.github.nikitasud.latentjam.smart.personal.PersonalDiagnostics.guard?.let { report ->
+                            var total = 0
+                            var passed = 0
+                            for (i in pool.indices) if (hopScored[i] && pool[i] != anchorRow) {
+                                total++
+                                if (clusterGuard(anchorRow, pool[i])) passed++
+                            }
+                            report(passed, total)
+                        }
+                    }
+                }
+
+                val pickedRow = pool[chosenIndex]
+                if (probe) return pickedRow
+                // A pick promoted by this context also belongs in the existing personal-change log.
+                // Do not turn a recommendation we promoted into evidence of an independent choice.
+                if (contextScores != null && chosenIndex == bestIndex) {
+                    val unassisted = hopScores[bestIndex] - contextScores[bestIndex]
+                    for (i in pool.indices) {
+                        if (hopScored[i] && hopScores[i] - contextScores[i] > unassisted) {
+                            personalChanged += pickedRow
+                            break
+                        }
+                    }
+                }
+                if (trace != null) {
+                    trace(PickTrace(
+                        position = chain.size, row = pickedRow, channel = provenance?.get(pickedRow) ?: "unknown",
+                        intentRow = intentRow, intentMoved = intentMovedThisHop, ring = ring,
+                        inNeighbourhood = pickedRow in hopNearby, neighbourhoodSize = hopNearby.size, poolSize = pool.size,
+                        logit = logits[chosenIndex], terms = if (chosenIndex == bestIndex) bestTerms ?: FloatArray(0) else FloatArray(0),
+                        candidates = scored?.copyOf(scoredSize) ?: FloatArray(0),
+                    ))
+                }
+                return pickedRow
             }
+            val guarded = separateSound && tuning.openingAffinity && runtime == null && resume == null &&
+                tuning.engineB && tuning.theme != null && tuning.themeDump == null
+            val mode = if (guarded) openingEvidence { chooseEvidence(it, true) } else OpeningEvidence.BASE
+            val pickedRow = chooseEvidence(mode, false) ?: break
             chain.add(pickedRow)
             used.add(pickedRow)
             val pickedMeta = snapshot.tracks[pickedRow].meta
@@ -1098,7 +1153,7 @@ internal class SmartChain(
         } else {
             null
         }
-        personal?.changed(personalChanged)
+        if (!deferPersonalChanged) personal?.changed(personalChanged)
         return ChainResult(chain, consideredRows.toList(), walk, personalChanged)
     }
 
@@ -1161,6 +1216,9 @@ internal class SmartChain(
                 sessionRows[event.row] = SessionPlay(event.skipped, event.timestamp)
             }
         }
+        // In geometry mode the session still excludes heard tracks. No scorer consumes
+        // the token buffers or the two time-decayed taste centroids.
+        if (runtime == null) return geometryContext(sessionRows)
         val recent = sessionEvents.takeLast(PredictorRuntime.CONTEXT_K)
         val padded = ArrayList<ContextEvent>(PredictorRuntime.CONTEXT_K)
         repeat(PredictorRuntime.CONTEXT_K - recent.size) { padded += recent.first() }
@@ -1257,7 +1315,13 @@ internal class SmartChain(
     private fun textCentroid(hasText: BooleanArray, rows: IntArray): FloatArray =
         snapshot.rawText?.let { ScorerPacking.textCentroid(it, hasText, rows) } ?: FloatArray(ScorerPacking.TEXT_DIM)
 
+    private fun geometryContext(sessionRows: Map<Int, SessionPlay>): PreparedContext {
+        val empty = FloatArray(0)
+        return PreparedContext(empty, empty, empty, empty, IntArray(0), sessionRows)
+    }
+
     private fun coldContext(seedRow: Int, session: FloatArray): PreparedContext {
+        if (runtime == null) return geometryContext(emptyMap())
         val history = FloatArray(PredictorRuntime.CONTEXT_K * PredictorRuntime.TOKEN_DIM)
         for (k in 0 until PredictorRuntime.CONTEXT_K) {
             val offset = k * PredictorRuntime.TOKEN_DIM
@@ -1357,6 +1421,7 @@ internal class SmartChain(
     private var themeReference = -1
     private var themeOrder: IntArray = IntArray(0)
     private var themeZ: FloatArray? = null
+    private var themeColumns: FloatArray? = null
 
     /** [ChainTuning.theme]'s ranking for [reference], computed once per reference (the walk's intent). */
     private fun themeRanking(reference: Int): IntArray {
@@ -1364,6 +1429,7 @@ internal class SmartChain(
         if ((theme == null && tuning.themeDump == null) || reference < 0) return IntArray(0)
         if (reference != themeReference) {
             val features = ThemePool.features(snapshot, reference)
+            if (tuning.openingAffinity) themeColumns = features
             tuning.themeDump?.invoke(reference, features)
             themeOrder = theme?.ranking(snapshot, reference, eligibleRows, features) ?: IntArray(0)
             themeZ = theme?.takeIf { it.bonus > 0f }?.zScores(snapshot.size, features)
@@ -1816,4 +1882,16 @@ internal fun soundBackedZ(z: Float, audioCosine: Float): Float {
     val support = (audioCosine - ChainConfig.SEM_SOUND_GATE_LOW) /
         (ChainConfig.SEM_SOUND_GATE_HIGH - ChainConfig.SEM_SOUND_GATE_LOW)
     return z * support.coerceIn(0f, 1f)
+}
+
+internal enum class OpeningEvidence(val theme: Boolean, val intent: Boolean) {
+    BASE(false, false), THEME(true, false), INTENT(false, true), BOTH(true, true)
+}
+
+/** All three choices must exist and agree. No probe builds the rest of the walk. */
+internal fun openingEvidence(first: (OpeningEvidence) -> Int?): OpeningEvidence {
+    val ordinary = first(OpeningEvidence.BASE) ?: return OpeningEvidence.BASE
+    if (ordinary != first(OpeningEvidence.THEME)) return OpeningEvidence.BASE
+    if (ordinary != first(OpeningEvidence.INTENT)) return OpeningEvidence.BASE
+    return OpeningEvidence.BOTH
 }

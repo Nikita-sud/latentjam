@@ -2,12 +2,11 @@
 """Create deterministic JNI parity fixtures without changing app assets."""
 import argparse
 from pathlib import Path
-import hashlib, json, shutil, subprocess, zipfile
+import hashlib, json, shutil, subprocess
 import numpy as np
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path, required=True)
-parser.add_argument('--stock-aar', type=Path, required=True)
 parser.add_argument('--listener-vectors', type=Path)
 parser.add_argument('--audio', type=Path, action='append', default=[])
 args = parser.parse_args()
@@ -58,9 +57,7 @@ for i, n in enumerate([1,4,16]):
     case(f'semantic{i}', 'universal_semantic_head', {'embedding': audio[rng.choice(len(audio),n,False)]}, vector_source)
 for i, seq in enumerate([3,12,32,48]):
     ids = rng.integers(100,2000,(1,seq), dtype=np.int64);ids[0,0]=101;ids[0,-1]=102
-    mask = np.ones_like(ids)
-    if i>1: mask[0,-seq//4:]=0;ids[0,-seq//4:]=0
-    case(f'text{i}', 'text_encoder', {'input_ids':ids,'attention_mask':mask,'token_type_ids':np.zeros_like(ids)}, 'Synthetic valid vocabulary IDs, variable length and padding')
+    case(f'text{i}', 'text_encoder', {'input_ids':ids}, 'Synthetic unpadded vocabulary IDs')
 for i in range(3):
     t=np.arange(320000,dtype=np.float32)/32000
     wave=(.2*np.sin(2*np.pi*(110+220*i)*t)+.05*rng.standard_normal(len(t))).astype(np.float32)
@@ -74,11 +71,4 @@ for i,path in enumerate(args.audio):
     case(f'audio_real{i}', 'mnv4_audio', {'waveform':wave[None]}, name)
 (FIX/'manifest.tsv').write_text('\n'.join(manifest)+'\n')
 (ROOT/'probe-cases.json').write_text(json.dumps({'seed':20261001,'cases':cases},indent=2)+'\n')
-aar=args.stock_aar
-with zipfile.ZipFile(aar) as z:
-    (ROOT/'classes.jar').write_bytes(z.read('classes.jar'))
-    dest=ROOT/'device/stock';dest.mkdir(exist_ok=True)
-    for n in z.namelist():
-        if n.startswith('jni/arm64-v8a/') and n.endswith('.so'):
-            (dest/Path(n).name).write_bytes(z.read(n))
 print(len(cases),'cases prepared')

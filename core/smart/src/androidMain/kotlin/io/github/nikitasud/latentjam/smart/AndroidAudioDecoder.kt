@@ -159,6 +159,15 @@ internal fun Throwable.mayBeContention(): Boolean =
     this is java.io.IOException || this is IllegalStateException
 
 /**
+ * Whether a decoder that did not start may start another time, so that the failure says nothing about the file: the
+ * decoder could not be created or was busy. A state error counts only while other codecs are live; with none, and for a
+ * format the decoder refuses, the answer stays the same on every pass.
+ */
+internal fun Throwable.startMayPass(othersLive: Boolean): Boolean =
+    isCodecContention() || this is java.io.IOException ||
+        (othersLive && this is IllegalStateException && this !is MediaCodec.CodecException)
+
+/**
  * The first of [decoders] (name to the MIME types it reads, in the platform's order) that reads [mime], whatever
  * ranges it declares: what is tried when the platform's strict lookup names no decoder for a stream.
  */
@@ -239,6 +248,8 @@ internal class DecodeStageTimes {
     var convert = 0L
     var resample = 0L
     var release = 0L
+    var sourceOpens = 0
+    var desktopWindows = 0
     var windows = 0
 
     val total: Long get() = open + extractor + lookup + start + inputWait + read + outputWait + convert + resample + release
@@ -246,8 +257,8 @@ internal class DecodeStageTimes {
 
 /**
  * Decodes one fixed-length mono window of a track for the embedding model,
- * using the platform decoders (MediaExtractor + MediaCodec) — every format
- * Android can play, no bundled codecs.
+ * using Desktop analysis when available and the normal packet or platform
+ * decoders (MediaExtractor + MediaCodec) for unsupported windows.
  *
  * Behavior notes:
  * - Seeks are sync-frame fuzzy ([MediaExtractor.SEEK_TO_PREVIOUS_SYNC]); the
@@ -258,7 +269,10 @@ internal class DecodeStageTimes {
  * - Short tracks are zero-padded to the window length, matching the training
  *   pipeline's padding.
  */
-internal class AndroidAudioDecoder(private val context: Context) {
+internal class AndroidAudioDecoder(
+    private val context: Context,
+    private val desktopAnalysis: Boolean = true,
+) {
 
 
 
@@ -335,9 +349,68 @@ internal class AndroidAudioDecoder(private val context: Context) {
         stages: DecodeStageTimes? = null,
         /** The track's codec back-off allowance; null never retries a codec start (0.9.3). */
         backoff: CodecBackoff? = null,
+    ): AudioDecodeResult = decode(
+        uri, DesktopAnalysis.Batch(longArrayOf(startMs)), targetSampleRate, targetSamples,
+        downmixMode, isCancelled, stages, backoff,
+    )
+
+    /**
+     * The bounded prefetch lane already keeps up to three windows for one track. Let Desktop
+     * seek on the same reader for all of them. If it declines the first, [decode] still owns
+     * a fresh extractor to try the original path. Any unfilled tail gets independent attempts
+     * with the same codec back-off allowance. No descriptor survives this synchronous call.
+     */
+    fun decodeAnalysisWindows(
+        uri: Uri,
+        startsMs: List<Long>,
+        targetSampleRate: Int,
+        targetSamples: Int,
+        isCancelled: () -> Boolean,
+        backoff: CodecBackoff,
+        stages: DecodeStageTimes? = null,
+    ): Map<Long, AudioDecodeResult> {
+        val batch = DesktopAnalysis.Batch(startsMs.distinct().toLongArray())
+        val result = LinkedHashMap<Long, AudioDecodeResult>(batch.startsMs.size)
+        val first = batch.startsMs.first()
+        result[first] = decode(
+            uri, batch, targetSampleRate, targetSamples, AudioDownmixMode.AVERAGE, isCancelled, stages, backoff,
+        )
+        for (i in 1 until batch.startsMs.size) {
+            if (isCancelled()) throw CancellationException("Audio decoding cancelled")
+            val start = batch.startsMs[i]
+            val samples = batch.samples[i]
+            result[start] = if (samples != null) {
+                if (stages != null) {
+                    stages.windows++
+                    stages.desktopWindows++
+                }
+                AudioDecodeResult.Success(samples, targetSamples)
+            } else {
+                decodeWindowMono(
+                    uri, start, targetSampleRate, targetSamples, isCancelled = isCancelled,
+                    backoff = backoff, stages = stages,
+                )
+            }
+        }
+        return result
+    }
+
+    private fun decode(
+        uri: Uri,
+        batch: DesktopAnalysis.Batch,
+        targetSampleRate: Int,
+        targetSamples: Int,
+        downmixMode: AudioDownmixMode,
+        isCancelled: () -> Boolean,
+        stages: DecodeStageTimes?,
+        backoff: CodecBackoff?,
     ): AudioDecodeResult {
+        val startMs = batch.startsMs.first()
         if (isCancelled()) throw CancellationException("Audio decoding cancelled")
-        stages?.windows = (stages?.windows ?: 0) + 1
+        if (stages != null) {
+            stages.windows++
+            stages.sourceOpens++
+        }
         var mark = System.nanoTime()
         fun lap(add: (Long) -> Unit) {
             val now = System.nanoTime()
@@ -402,6 +475,17 @@ internal class AndroidAudioDecoder(private val context: Context) {
                 val inputFormat = extractor.getTrackFormat(trackIndex)
                 val mime = inputFormat.getString(MediaFormat.KEY_MIME)
                     ?: return AudioDecodeResult.InvalidAudio("Missing audio MIME")
+                if (desktopAnalysis && downmixMode == AudioDownmixMode.AVERAGE &&
+                    targetSampleRate == 32_000 && targetSamples == 320_000
+                ) {
+                    if (stages != null) lap { stages.extractor += it }
+                    val samples = DesktopAnalysis.tryWindows(descriptor, extractor, inputFormat, mime, batch, isCancelled)
+                    if (stages != null) lap { stages.convert += it }
+                    if (samples != null) {
+                        if (stages != null) stages.desktopWindows++
+                        return AudioDecodeResult.Success(samples, targetSamples)
+                    }
+                }
                 if (startMs > 0) {
                     extractor.seekTo(startMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 }
@@ -466,7 +550,7 @@ internal class AndroidAudioDecoder(private val context: Context) {
                 val codec = try {
                     startCodec(decoderName ?: byMime!!, inputFormat, backoff, isCancelled)
                 } catch (refused: Exception) {
-                    if (byMime == null || refused is CancellationException) throw refused
+                    if (byMime == null || refused is CancellationException || refused.startMayPass(othersLive())) throw refused
                     return AudioDecodeResult.InvalidAudio("No decoder for $mime")
                 }
                 failureStage = AudioDecodeFailureStage.DECODE

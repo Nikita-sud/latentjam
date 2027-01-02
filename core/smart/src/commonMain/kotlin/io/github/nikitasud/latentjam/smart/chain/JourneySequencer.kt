@@ -59,6 +59,12 @@ internal object JourneySequencer {
             }
         }
 
+    /** Called only by the personal, unmarked, fresh opening after its first pass. */
+    fun orderOpening(snapshot: SmartSnapshot, rows: List<Int>, sameArtistCost: Float): List<Int> {
+        if (rows.size !in 10..11) return order(snapshot, rows, sameArtistCost = sameArtistCost)
+        return orderWindow(snapshot, rows, sameArtistCost, null, 0f, exactOpening = true)
+    }
+
     private fun orderWindow(
         snapshot: SmartSnapshot,
         rows: List<Int>,
@@ -66,11 +72,12 @@ internal object JourneySequencer {
         companions: CompanionMembership?,
         togetherCost: Float,
         adjacentOnly: Boolean = false,
+        exactOpening: Boolean = false,
     ): List<Int> {
         if (rows.size < 4) return rows
         val n = rows.size
         val costs = Array(n) { FloatArray(n) }
-        val refine = adjacentOnly && n >= 8
+        val refine = exactOpening || (adjacentOnly && n >= 8)
         val sound = if (refine) Array(n) { FloatArray(n) } else null
         val artists = if (refine) Array(n) { BooleanArray(n) } else null
         for (a in 0 until n) {
@@ -126,7 +133,11 @@ internal object JourneySequencer {
             }
         }
         if (sound != null && artists != null) {
-            ProtectedTransitions.improve(route, costs, sound, artists)
+            if (exactOpening) {
+                ExactOpening.improve(route, costs, sound, artists, MIN_GAIN)
+            } else {
+                ProtectedTransitions.improve(route, costs, sound, artists)
+            }
         }
         return route.map { rows[it] }
     }

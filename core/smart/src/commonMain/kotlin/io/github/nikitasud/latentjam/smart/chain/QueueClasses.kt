@@ -41,18 +41,39 @@ internal class QueueClasses(val lambda: Float) {
         private fun has(s: String, entry: String): Boolean = WHOLE_WORDS[entry]?.containsMatchIn(s) ?: (entry in s)
     }
 
-    /** Whether each snapshot row pays after [seedRow]'s seed; computed once per plan. */
-    fun penalised(snapshot: SmartSnapshot, seedRow: Int): BooleanArray {
-        val seedKinds = KINDS.filter { it.matches(snapshot.tracks[seedRow].meta) }.mapTo(HashSet()) { it.name }
-        val paying = KINDS.filter { kind ->
-            kind.pays && kind.name !in seedKinds &&
-                (kind.seedIn.isEmpty() || kind.seedIn.any { it in seedKinds }) &&
-                kind.seedNotIn.none { it in seedKinds }
+    /** The music classes depend on snapshot metadata. Only the penalties depend on the seed. */
+    internal class Labels(tracks: List<SnapshotTrack>) {
+        private val masks = IntArray(tracks.size) { row ->
+            var mask = 0
+            for (i in KINDS.indices) {
+                if (KINDS[i].matches(tracks[row].meta)) mask = mask or (1 shl i)
+            }
+            mask
         }
-        return BooleanArray(snapshot.size) { row ->
-            row != seedRow && paying.any { it.matches(snapshot.tracks[row].meta) }
+
+        init {
+            check(KINDS.size <= Int.SIZE_BITS)
+        }
+
+        fun penalised(seedRow: Int): BooleanArray {
+            val seedKinds = HashSet<String>()
+            for (i in KINDS.indices) {
+                if ((masks[seedRow] and (1 shl i)) != 0) seedKinds.add(KINDS[i].name)
+            }
+            var paying = 0
+            for (i in KINDS.indices) {
+                val kind = KINDS[i]
+                if (kind.pays && kind.name !in seedKinds &&
+                    (kind.seedIn.isEmpty() || kind.seedIn.any { it in seedKinds }) &&
+                    kind.seedNotIn.none { it in seedKinds }
+                ) paying = paying or (1 shl i)
+            }
+            return BooleanArray(masks.size) { row -> row != seedRow && (masks[row] and paying) != 0 }
         }
     }
+
+    fun penalised(snapshot: SmartSnapshot, seedRow: Int): BooleanArray =
+        snapshot.queueLabels.penalised(seedRow)
 
     private companion object {
         /** Entries matched on word boundaries; "radio" never as a version note ("radio edit", "radio mix"). */

@@ -25,11 +25,11 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 
 /**
- * iOS audio backend backed by the ONNX Runtime provider installed by the Swift host.
+ * The Swift host runs audio inference using the shared lj-infer library.
  *
  * The native call decodes with AVAudioFile, which has no deadline of its own: it runs on an I/O
  * thread and a track gets [TRACK_ANALYSIS_BUDGET], after which it fails as timed out and the
- * thread is left to finish (or never) on its own (issue #27). ORT sessions accept concurrent runs,
+ * thread is left to finish (or never) on its own (issue #27). Native sessions serialize runs per model,
  * so a late return overlapping the next track is safe.
  */
 internal class IosEmbeddingBackend(

@@ -27,8 +27,6 @@ kotlin {
     }
 
     // iOS inference is injected by the application shell through IosInferenceProvider.
-    // The shell owns the CocoaPods ONNX Runtime framework, so :core:smart must not
-    // bind or link a second native runtime into the static Kotlin framework.
     iosArm64()
     // iosX64 (Intel simulators) deliberately omitted; add it if Intel hosts return.
     iosSimulatorArm64()
@@ -41,11 +39,11 @@ kotlin {
             api(libs.koin.core)
         }
         androidMain.dependencies {
-            implementation(libs.onnxruntime.android)
-            implementation(project(":core:ort-ops"))
+            implementation(project(":core:inference"))
             implementation(project(":core:map-native"))
         }
         getByName("androidDeviceTest").dependencies {
+            implementation(project(":core:audio-dsp"))
             implementation(libs.androidx.annotation)
             implementation(libs.androidx.test.core)
             implementation(libs.androidx.test.runner)

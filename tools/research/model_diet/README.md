@@ -1,5 +1,7 @@
 # Model diet tools
 
+> Historical model research. These scripts document older exports and some require the original training environment. For the 1.0.0 mobile inference engine and current verification commands, see [core/inference](../../../core/inference/README.md).
+
 How the on-device models were made smaller without changing what LatentJam does (October 2026). The
 plan, the quality bar and every measurement are in `docs/model-diet-plan.md`; candidates are judged by
 the bundle report, which lives outside the repository with the evaluation libraries
@@ -32,6 +34,10 @@ the bundle report, which lives outside the repository with the evaluation librar
 5. `make_candidate.py` assembles a candidate bundle for the bundle report.
 
 ## The music encoder
+
+This section describes how the encoder of 0.6.0 to 0.9.10 was made. Version 1.0.0 has another encoder (see
+`docs/s384-model.md`) and runs all models in the Rust engine under `core/inference`; `core/ort-ops` and the
+libraries named below are no longer in the tree.
 
 The encoder is a convolution network: stock ONNX Runtime has no 4-bit convolution, and rewriting its
 pointwise convolutions as MatMulNBits between transposes runs 1.6-2x slower on a phone. So it gets its own

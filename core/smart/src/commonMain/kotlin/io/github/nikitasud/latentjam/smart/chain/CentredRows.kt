@@ -32,19 +32,22 @@ internal abstract class CentredRows(val size: Int, val dim: Int, val has: Boolea
     /** `Σ query[d] · c[row][d]`, d ascending. */
     abstract fun dotWith(query: FloatArray, row: Int): Float
 
+    protected open fun mappedDots(query: FloatArray, rows: IntArray, count: Int, out: FloatArray): Boolean = false
+
     /**
-     * `out[rows[i]] = dot(reference, rows[i])` for the first [count] of [rows], through [kernel] where the whole-matrix
-     * call used it (2,048 rows or more): rows are centred [BLOCK] at a time into one reused buffer, so the kernel sees
-     * the same floats per row as it did in the matrix. Portable and platform kernels give each row's sum in d order.
+     * `out[rows[i]] = dot(reference, rows[i])` for the first [count] of [rows]. Mapped audio may be read
+     * directly. Otherwise centre [BLOCK] rows at a time into a reused buffer and let the platform
+     * decide when the native call pays off. Portable and platform kernels give each row's sum in d order.
      */
     fun dots(reference: Int, rows: IntArray, count: Int, out: FloatArray, kernel: BatchDotProducts?) {
         if (count <= 0) return
         val query = row(reference)
+        if (kernel != null && mappedDots(query, rows, count, out)) return
         val blockRows = minOf(BLOCK, count)
         val buffer = FloatArray(blockRows * dim)
         val local = IntArray(blockRows) { it }
         val blockOut = FloatArray(blockRows)
-        val useKernel = kernel != null && count >= KERNEL_MIN_ROWS && dim >= 16
+        val useKernel = kernel != null && dim >= 16 && count >= kernel.minBatchRows(dim)
         var start = 0
         var kernelWorks = useKernel
         while (start < count) {
@@ -61,11 +64,8 @@ internal abstract class CentredRows(val size: Int, val dim: Int, val has: Boolea
     }
 
     companion object {
-        /** Rows centred per kernel call: 256 × 960 floats, a 1 MB buffer instead of the whole library. */
+        /** 384 KiB of scratch for a 384-coordinate row type, independent of library size. */
         const val BLOCK = 256
-
-        /** The whole-matrix call took the platform kernel from this many rows (SmartSnapshot.batchDots). */
-        const val KERNEL_MIN_ROWS = 2_048
     }
 }
 
@@ -106,6 +106,9 @@ internal class RecomputedCentredRows(
     private val scales: FloatArray,
     has: BooleanArray?,
 ) : CentredRows(raw.size, raw.dim, has) {
+
+    override fun mappedDots(query: FloatArray, rows: IntArray, count: Int, out: FloatArray): Boolean =
+        has == null && raw.halfDots?.compute(query, 0, rows, count, out, mean, scales) == true
 
     private fun at(row: Int, d: Int): Float = (raw[row, d] - mean[d]) * scales[row]
 

@@ -8,8 +8,7 @@ import org.koin.core.module.Module
 
 /**
  * Platform seam for the similarity model: model loading and tensor operations
- * live behind this interface, implemented per platform (ONNX Runtime on
- * Android, Core ML / ONNX Runtime on iOS).
+ * live behind this interface, with Android and iOS bindings to lj-infer.
  *
  * ### Contract
  * - [embed] returns a vector of exactly [SmartEngineConfig.embeddingDim]
@@ -21,8 +20,7 @@ import org.koin.core.module.Module
  *   allowed to propagate as an exception.
  * - Implementations do not need to be thread-safe: the engine serializes all
  *   backend access on a single-parallelism background dispatcher.
- * - [close] must be idempotent and must release native resources (ORT
- *   sessions, mapped model files, …).
+ * - [close] must be idempotent and must release native resources (sessions, mapped files).
  */
 public interface EmbeddingBackend {
 
@@ -110,3 +108,8 @@ public interface EmbeddingBackend {
  * platform code.
  */
 public expect fun smartEngineBackendModule(): Module
+
+/** A decoder change invalidates only remembered failures, never successfully indexed audio. */
+internal interface DecoderRevision {
+    val failureRevision: String?
+}

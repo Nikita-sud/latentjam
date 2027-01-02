@@ -12,7 +12,7 @@ import kotlin.test.Test
  * Opt-in diagnostic: SMART_CHAIN_BENCHMARK=1, then run this host test with --rerun. Times one plan of the shipped
  * judged chain, with and without marked playlists (and of the default chain, for reference), the journey order
  * included, on synthetic libraries of 3,000 and 10,000 tracks, with a stand-in predictor so the per-hop state ranking
- * runs as in the app. ORT's own time is not part of it.
+ * runs as in the app. Model execution time is not part of it.
  *
  * Output: one `chain-bench` line per library size, mode and length with the median milliseconds per plan and a
  * checksum of every planned row, so a change that must not alter queues can be checked on the same libraries.

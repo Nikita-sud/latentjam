@@ -48,6 +48,23 @@ internal class ThemePool(
         return zScores(scores, null)
     }
 
+    /** Keep the full theme's scale, subtract its direct sound vote only for this pick. */
+    fun openingScores(n: Int, features: FloatArray): FloatArray {
+        if (n < 2) return FloatArray(n)
+        val full = FloatArray(n)
+        val rest = FloatArray(n)
+        for (row in 0 until n) {
+            val offset = row * FEATURES
+            for (k in 0 until FEATURES) full[row] += weights[k] * features[offset + k]
+            rest[row] = full[row] - weights[0] * features[offset]
+        }
+        val mean = full.average()
+        val sd = sqrt(full.sumOf { (it - mean) * (it - mean) } / n)
+        if (!(sd > 1e-9)) return FloatArray(n)
+        val center = rest.average()
+        return FloatArray(n) { ((rest[it] - center) / sd).toFloat() }
+    }
+
     companion object {
         const val FEATURES: Int = 8
         const val DEFAULT_SLOTS: Int = 25

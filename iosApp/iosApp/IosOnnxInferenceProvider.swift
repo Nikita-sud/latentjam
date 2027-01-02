@@ -8,46 +8,38 @@ import Foundation
 
 /// Runs every SMART graph in-process. No audio, tags, or embeddings leave the device.
 ///
-/// The host always constructs this object, so a failed ONNX Runtime initialization is stored and
-/// reported through the same returning error contract as a failed model load: the app starts
-/// without SMART instead of terminating.
+/// The cache owns one native session per graph. Keep references to sessions in local variables
+/// across a run. Clearing the cache during decoding invalidates the gate check without freeing
+/// a handle another thread is still borrowing.
 final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
-    /// Null when ONNX Runtime itself failed to initialize; every entry point then reports
-    /// `runtimeError` before touching a session.
-    private let runtime: OrtRuntime?
-    /// Non-null exactly when `runtime` is null.
-    private let runtimeError: String?
-    private var audio: OrtModel?
-    private var semantic: OrtModel?
-    private var text: OrtModel?
+    private var models: [ModelKind: InferenceSession] = [:]
+    private let lock = NSLock()
 
-    override init() {
-        do {
-            self.runtime = try OrtRuntime.create()
-            self.runtimeError = nil
-        } catch {
-            self.runtime = nil
-            self.runtimeError = error.localizedDescription
-        }
-        super.init()
+    private func session(_ kind: ModelKind) throws -> InferenceSession {
+        lock.lock()
+        defer { lock.unlock() }
+        if let ready = models[kind] { return ready }
+        let model = try InferenceSession(kind)
+        models[kind] = model
+        return model
     }
 
-    /// Returns the shared runtime or throws the stored initialization failure, keeping a
-    /// process-wide ORT failure retryable for the caller instead of fatal for the process.
-    private func loadedRuntime() throws -> OrtRuntime {
-        guard let runtime else {
-            throw OrtError.message(runtimeError ?? "ONNX Runtime is unavailable")
-        }
-        return runtime
+    private func currentAudio() -> InferenceSession? {
+        lock.lock()
+        defer { lock.unlock() }
+        return models[.audio]
     }
 
-    func loadAudio() -> String? {
+    private func load(_ kind: ModelKind) -> String? {
         do {
-            let runtime = try loadedRuntime()
-            if audio == nil { audio = try runtime.loadModel(named: "mnv4_audio") }
+            _ = try session(kind)
             return nil
         } catch { return error.localizedDescription }
     }
+
+    func loadAudio() -> String? { load(.audio) }
+    func loadText() -> String? { load(.text) }
+    func loadSemantic() -> String? { load(.semantic) }
 
     func embedAudio(
         uri: String,
@@ -56,13 +48,14 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
         gate: SmartIosInferenceGate?
     ) -> SmartIosAudioEmbeddingResult {
         // With a gate the model is loaded, and each window run, under the engine's lock; decoding never is.
-        let loaded: OrtModel?
+        guard outputDim == 384 else { return audioFailure(.backendFailure, "Invalid embedding width") }
+        let loaded: InferenceSession?
         if let gate {
             guard gate.enter() else { return audioFailure(.unavailable, "Analysis stopped") }
-            loaded = loadAudio() == nil ? audio : nil
+            loaded = try? session(.audio)
             gate.exit()
         } else {
-            loaded = loadAudio() == nil ? audio : nil
+            loaded = try? session(.audio)
         }
         guard let audio = loaded else {
             return audioFailure(.backendFailure, "Audio model is unavailable")
@@ -104,7 +97,7 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
                     continue
                 }
                 guard case let .ran(result) = try runWindow(
-                    audio, waveform: waveform, outputDim: Int(outputDim), gate: gate
+                    audio, waveform: waveform, gate: gate
                 ) else { return audioFailure(.unavailable, "Analysis stopped") }
                 guard let embedding = result else {
                     invalidEmbedding = true
@@ -130,7 +123,7 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
                 if let window, let waveform = coveredWaveform(window, mayBeShort: true) {
                     decoded += 1
                     guard case let .ran(result) = try runWindow(
-                        audio, waveform: waveform, outputDim: Int(outputDim), gate: gate
+                        audio, waveform: waveform, gate: gate
                     ) else { return audioFailure(.unavailable, "Analysis stopped") }
                     if let embedding = result {
                         for index in pooled.indices { pooled[index] += embedding[index] }
@@ -165,7 +158,7 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
                 technicalDetail: nil
             )
         } catch {
-            // Only ORT inference throws from the remaining do scope. A session/runtime/model
+            // Only native inference throws from the remaining do scope. A session/runtime/model
             // failure must stay retryable and must never create a per-track durable marker.
             return audioFailure(.backendFailure, error.localizedDescription)
         }
@@ -182,66 +175,24 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
         )
     }
 
-    func loadSemantic() -> String? {
-        do {
-            let runtime = try loadedRuntime()
-            if semantic == nil {
-                semantic = try runtime.loadModel(named: "universal_semantic_head")
-            }
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
     func classifySemantics(
         embeddings: KotlinFloatArray,
         batchSize: Int32,
         inputDim: Int32,
         outputDim: Int32
     ) -> KotlinFloatArray? {
-        guard batchSize > 0, inputDim > 0, outputDim > 0,
-              loadSemantic() == nil, let semantic else { return nil }
-        let values = embeddings.swiftArray
-        guard values.count == Int(batchSize * inputDim) else { return nil }
+        guard batchSize > 0, inputDim == 384, outputDim == 27,
+              Int(embeddings.size) == Int(batchSize) * 384 else { return nil }
         do {
-            return KotlinFloatArray(try semantic.run(
-                floats: [
-                    (
-                        "embedding",
-                        values,
-                        [Int64(batchSize), Int64(inputDim)]
-                    ),
-                ],
-                int64s: [],
-                output: "semantic_scores",
-                outputCount: Int(batchSize * outputDim)
-            ))
+            return KotlinFloatArray(try session(.semantic).classify(embeddings.swiftArray))
         } catch { return nil }
     }
 
-    func loadText() -> String? {
-        do {
-            let runtime = try loadedRuntime()
-            if text == nil { text = try runtime.loadModel(named: "text_encoder") }
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
     func encodeText(inputIds: KotlinLongArray) -> KotlinFloatArray? {
-        guard loadText() == nil, let text else { return nil }
+        guard (1...48).contains(inputIds.size) else { return nil }
         do {
             let ids = inputIds.swiftArray
-            guard !ids.isEmpty else { return nil }
-            let ones = [Int64](repeating: 1, count: ids.count)
-            let zeros = [Int64](repeating: 0, count: ids.count)
-            let tokens = try text.run(
-                floats: [],
-                int64s: [
-                    ("input_ids", ids, [1, Int64(ids.count)]),
-                    ("attention_mask", ones, [1, Int64(ids.count)]),
-                    ("token_type_ids", zeros, [1, Int64(ids.count)]),
-                ],
-                output: "last_hidden_state", outputCount: ids.count * 384
-            )
+            let tokens = try session(.text).tokenStates(ids)
             var pooled = [Float](repeating: 0, count: 384)
             for token in 0..<ids.count {
                 let base = token * 384
@@ -266,9 +217,9 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
     }
 
     func close() {
-        audio = nil
-        semantic = nil
-        text = nil
+        lock.lock()
+        defer { lock.unlock() }
+        models.removeAll()
     }
 
     /// Opt-in end-to-end graph check used by simulator validation. Normal app launches do no work.
@@ -280,41 +231,35 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
         guard ProcessInfo.processInfo.environment["LATENTJAM_SMART_SMOKE"] == "1" else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
+            defer { fflush(stdout) }
             #if DEBUG
             // The Music library reader against the file reader, on files written for the purpose.
             print("[SMART_SMOKE] \(IosAudioWindowDecoder.compareReaders())")
             #endif
             let started = CFAbsoluteTimeGetCurrent()
             do {
-                if let error = self.loadAudio() { throw OrtError.message(error) }
-                if let error = self.loadText() { throw OrtError.message(error) }
-                guard let audio = self.audio, let text = self.text else {
-                    throw OrtError.message("One or more SMART sessions did not load")
-                }
-                let audioEmbedding = try audio.run(
-                    floats: [("waveform", [Float](repeating: 0, count: 320_000), [1, 320_000])],
-                    int64s: [], output: "embedding", outputCount: 384
-                )
-                let textTokens = try text.run(
-                    floats: [], int64s: [
-                        ("input_ids", [2, 3], [1, 2]), // [CLS] [SEP] in text_vocab.txt
-                        ("attention_mask", [1, 1], [1, 2]),
-                        ("token_type_ids", [0, 0], [1, 2]),
-                    ], output: "last_hidden_state", outputCount: 2 * 384
-                )
-                // The genre / mood / energy head, over a unit vector and the window's own embedding.
-                if let error = self.loadSemantic() { throw OrtError.message(error) }
-                guard let semantic = self.semantic else { throw OrtError.message("The semantic head did not load") }
+                let audio = try self.session(.audio)
+                #if DEBUG
+                try self.verifyGainRetries()
+                #endif
+                guard let audioEmbedding = try self.stableAudioEmbedding(
+                    waveform: [Float](repeating: 0, count: 320_000), infer: audio.embed
+                ) else { throw InferenceError.message("Unusable audio embedding") }
+                // Exercise the same pooling and Kotlin array conversions used by the app.
+                let inputIds = KotlinLongArray(size: 2)
+                inputIds.set(index: 0, value: 2) // [CLS]
+                inputIds.set(index: 1, value: 3) // [SEP]
                 var unit = [Float](repeating: 0, count: 384)
                 unit[0] = 1
-                let semanticScores = try semantic.run(
-                    floats: [("embedding", unit + audioEmbedding, [2, 384])],
-                    int64s: [], output: "semantic_scores", outputCount: 2 * 27
-                )
-                guard audioEmbedding.allSatisfy(\.isFinite),
-                      textTokens.allSatisfy(\.isFinite),
-                      semanticScores.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else {
-                    throw OrtError.message("A SMART graph failed finiteness checks")
+                guard audioEmbedding.count == 384, self.isUsable(audioEmbedding),
+                      let text = self.encodeText(inputIds: inputIds), text.size == 384,
+                      self.isUsable(text.swiftArray),
+                      let semantic = self.classifySemantics(
+                        embeddings: KotlinFloatArray(unit + audioEmbedding),
+                        batchSize: 2, inputDim: 384, outputDim: 27
+                      ), semantic.size == 54,
+                      semantic.swiftArray.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else {
+                    throw InferenceError.message("A SMART graph failed finiteness checks")
                 }
                 let elapsed = Int((CFAbsoluteTimeGetCurrent() - started) * 1_000)
                 print("[SMART_SMOKE] ok audio=384 text=384 semantics=27 elapsed_ms=\(elapsed)")
@@ -362,26 +307,25 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
 
     /// One window's inference, under `gate` when there is one (see `embedAudio`).
     private func runWindow(
-        _ model: OrtModel,
+        _ model: InferenceSession,
         waveform: [Float],
-        outputDim: Int,
         gate: SmartIosInferenceGate?
     ) throws -> WindowRun {
         guard let gate else {
-            return .ran(try stableAudioEmbedding(model, waveform: waveform, outputDim: outputDim))
+            return .ran(try stableAudioEmbedding(waveform: waveform, infer: model.embed))
         }
         guard gate.enter() else { return .stopped }
         defer { gate.exit() }
         // A model closed between two windows is never run.
-        guard audio === model else { return .stopped }
-        return .ran(try stableAudioEmbedding(model, waveform: waveform, outputDim: outputDim))
+        guard currentAudio() === model else { return .stopped }
+        return .ran(try stableAudioEmbedding(waveform: waveform, infer: model.embed))
     }
 
     private func stableAudioEmbedding(
-        _ model: OrtModel,
         waveform original: [Float],
-        outputDim: Int
+        infer: ([Float]) throws -> [Float]?
     ) throws -> [Float]? {
+        var anyResult = false
         var waveform = original
         var appliedGain: Float = 1
         for targetGain: Float in [1, 0.5, 0.25] {
@@ -390,14 +334,35 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
                 for index in waveform.indices { waveform[index] *= scale }
             }
             appliedGain = targetGain
-            let embedding = try model.run(
-                floats: [("waveform", waveform, [1, 320_000])],
-                int64s: [], output: "embedding", outputCount: outputDim
-            )
+            // The native graph also rejects non-finite outputs. A lower gain may recover
+            // those. A thrown contract error, such as a bad waveform size, never retries.
+            guard let embedding = try infer(waveform) else { continue }
+            anyResult = true
             if isUsable(embedding) { return embedding }
         }
+        // A failed backend must never permanently mark a track as invalid.
+        guard anyResult else { throw InferenceError.audioRejected }
         return nil
     }
+
+    #if DEBUG
+    private func verifyGainRetries() throws {
+        var gains: [Float] = []
+        let recovered = try stableAudioEmbedding(waveform: [1]) { samples in
+            gains.append(samples[0])
+            return samples[0] == 0.25 ? samples : nil
+        }
+        guard gains == [1, 0.5, 0.25], recovered == [0.25] else {
+            throw InferenceError.message("Audio gain retry failed")
+        }
+        do {
+            _ = try stableAudioEmbedding(waveform: [1]) { _ in nil }
+        } catch InferenceError.audioRejected {
+            return
+        }
+        throw InferenceError.message("Failed audio inference did not surface a backend error")
+    }
+    #endif
 
     private func isUsable(_ values: [Float]) -> Bool {
         var normSquared: Double = 0
@@ -414,371 +379,85 @@ final class IosOnnxInferenceProvider: NSObject, SmartIosInferenceProvider {
     }
 }
 
-private typealias FloatInput = (name: String, values: [Float], shape: [Int64])
-private typealias Int64Input = (name: String, values: [Int64], shape: [Int64])
+/// Matches the model identifiers and tensor shapes in lj_infer.h.
+private enum ModelKind: Int32 {
+    case audio = 1, text = 2, semantic = 3
 
-/// One input exactly as the session declares it; shape entries below zero are dynamic dimensions.
-private struct OrtInputSignature {
-    let elementType: ONNXTensorElementDataType
-    let shape: [Int64]
-}
-
-/// Names the element types this file builds tensors with, for refusal messages.
-private func ortElementTypeName(_ type: ONNXTensorElementDataType) -> String {
-    if type.rawValue == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT.rawValue { return "float32" }
-    if type.rawValue == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64.rawValue { return "int64" }
-    return "element type \(type.rawValue)"
-}
-
-/// "[1, 4, 385]" for refusal messages; an empty shape is the scalar "[]".
-private func ortShapeText(_ shape: [Int64]) -> String {
-    "[" + shape.map { String($0) }.joined(separator: ", ") + "]"
-}
-
-private final class OrtRuntime {
-    let api: UnsafePointer<OrtApi>
-    let environment: OpaquePointer
-    let memoryInfo: OpaquePointer
-
-    private init(
-        api: UnsafePointer<OrtApi>, environment: OpaquePointer, memoryInfo: OpaquePointer
-    ) {
-        self.api = api
-        self.environment = environment
-        self.memoryInfo = memoryInfo
-    }
-
-    /// Builds the shared environment without trapping: a missing API table or any CreateEnv /
-    /// CreateCpuMemoryInfo status is thrown as an `OrtError`, which the provider stores as its
-    /// initialization failure.
-    static func create() throws -> OrtRuntime {
-        guard let base = OrtGetApiBase(),
-              let api = base.pointee.GetApi(UInt32(ORT_API_VERSION)) else {
-            throw OrtError.message("ONNX Runtime API version \(ORT_API_VERSION) is unavailable")
+    var assetName: String {
+        switch self {
+        case .audio: return "mnv4_audio"
+        case .text: return "text_encoder"
+        case .semantic: return "universal_semantic_head"
         }
-        var environment: OpaquePointer?
-        var memoryInfo: OpaquePointer?
-        do {
-            try Self.check(api, api.pointee.CreateEnv(
-                ORT_LOGGING_LEVEL_WARNING, "LatentJam", &environment
-            ))
-            try Self.check(api, api.pointee.DisableTelemetryEvents(environment))
-            try Self.check(api, api.pointee.CreateCpuMemoryInfo(
-                OrtArenaAllocator, OrtMemTypeDefault, &memoryInfo
-            ))
-        } catch {
-            // No instance is created, so `deinit` never runs for this attempt: release whatever
-            // the successful half of the sequence allocated.
-            if let environment { api.pointee.ReleaseEnv(environment) }
-            if let memoryInfo { api.pointee.ReleaseMemoryInfo(memoryInfo) }
-            throw OrtError.message("ONNX Runtime initialization failed: \(error.localizedDescription)")
-        }
-        guard let environment, let memoryInfo else {
-            throw OrtError.message("ONNX Runtime initialization returned no state")
-        }
-        return OrtRuntime(api: api, environment: environment, memoryInfo: memoryInfo)
-    }
-
-    deinit {
-        api.pointee.ReleaseMemoryInfo(memoryInfo)
-        api.pointee.ReleaseEnv(environment)
-    }
-
-    func loadModel(named name: String) throws -> OrtModel {
-        guard let path = Bundle.main.path(forResource: name, ofType: "onnx", inDirectory: "ml")
-            ?? Bundle.main.path(forResource: name, ofType: "onnx") else {
-            throw OrtError.message("Bundled model \(name).onnx is missing")
-        }
-        var options: OpaquePointer?
-        try Self.check(api, api.pointee.CreateSessionOptions(&options))
-        defer { api.pointee.ReleaseSessionOptions(options) }
-        // Indexing is intentionally background work. One sequential worker keeps ONNX from
-        // occupying the cores Core Animation needs while the listener browses the library.
-        try Self.check(api, api.pointee.SetIntraOpNumThreads(options, 1))
-        try Self.check(api, api.pointee.SetInterOpNumThreads(options, 1))
-        // No CPU memory arena: it keeps every activation buffer a graph has ever needed for the
-        // session's lifetime (about 80 MiB for an idle music encoder, measured on Android);
-        // without it outputs are identical and warm runs as fast.
-        try Self.check(api, api.pointee.DisableCpuMemArena(options))
-        // LatentJam's own operators: the music encoder's 4-bit pointwise convolutions (core/ort-ops).
-        try Self.check(api, LjRegisterOrtOps(options, OrtGetApiBase()))
-        var session: OpaquePointer?
-        try path.withCString {
-            try Self.check(api, api.pointee.CreateSession(environment, $0, options, &session))
-        }
-        guard let session else { throw OrtError.message("ONNX Runtime created no session") }
-        let model = OrtModel(runtime: self, session: session)
-        // A session whose declared inputs cannot be read cannot be run safely either.
-        try model.captureInputs()
-        return model
-    }
-
-    static func check(_ api: UnsafePointer<OrtApi>, _ status: OpaquePointer?) throws {
-        guard let status else { return }
-        defer { api.pointee.ReleaseStatus(status) }
-        let message = api.pointee.GetErrorMessage(status).map(String.init(cString:))
-            ?? "Unknown ONNX Runtime error"
-        throw OrtError.message(message)
     }
 }
 
-private final class OrtModel {
-    private unowned let runtime: OrtRuntime
-    private let session: OpaquePointer
-    /// Inputs the graph declares, by name; captured once so every run can check what it feeds.
-    private var inputs: [String: OrtInputSignature] = [:]
+private final class InferenceSession {
+    private let handle: UnsafeMutableRawPointer
 
-    init(runtime: OrtRuntime, session: OpaquePointer) {
-        self.runtime = runtime
-        self.session = session
+    init(_ kind: ModelKind) throws {
+        let name = kind.assetName
+        guard let url = Bundle.main.url(forResource: name, withExtension: "onnx", subdirectory: "ml")
+            ?? Bundle.main.url(forResource: name, withExtension: "onnx") else {
+            throw InferenceError.message("Bundled model \(name).onnx is missing")
+        }
+        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        let loaded = bytes.withUnsafeBytes { raw in
+            lj_infer_open(raw.bindMemory(to: UInt8.self).baseAddress, raw.count, kind.rawValue)
+        }
+        guard let loaded else { throw InferenceError.message("Could not load bundled model \(name)") }
+        handle = loaded
     }
 
-    deinit { runtime.api.pointee.ReleaseSession(session) }
+    deinit { lj_infer_close(handle) }
 
-    /// Records the declared input names, element types, and shapes.
-    ///
-    /// These are read from the graph instead of being assumed from the constants on either side of
-    /// the Kotlin/Swift bridge, so a model that does not match them is refused before a single
-    /// tensor is built. `fileprivate` because `OrtRuntime.loadModel` performs the capture.
-    fileprivate func captureInputs() throws {
-        let api = runtime.api
-        var inputCount = 0
-        try OrtRuntime.check(api, api.pointee.SessionGetInputCount(session, &inputCount))
-        var allocator: UnsafeMutablePointer<OrtAllocator>?
-        try OrtRuntime.check(api, api.pointee.GetAllocatorWithDefaultOptions(&allocator))
-        guard let allocator else { throw OrtError.message("ONNX Runtime returned no allocator") }
-        var signatures: [String: OrtInputSignature] = [:]
-        for index in 0..<inputCount {
-            var name: UnsafeMutablePointer<CChar>?
-            try OrtRuntime.check(
-                api, api.pointee.SessionGetInputName(session, index, allocator, &name)
-            )
-            guard let name else {
-                throw OrtError.message("ONNX Runtime returned no name for input \(index)")
-            }
-            defer { _ = api.pointee.AllocatorFree(allocator, UnsafeMutableRawPointer(name)) }
-            var typeInfo: OpaquePointer?
-            try OrtRuntime.check(api, api.pointee.SessionGetInputTypeInfo(session, index, &typeInfo))
-            guard let typeInfo else {
-                throw OrtError.message("ONNX Runtime returned no type for input \(index)")
-            }
-            defer { api.pointee.ReleaseTypeInfo(typeInfo) }
-            var tensorInfo: OpaquePointer?
-            try OrtRuntime.check(api, api.pointee.CastTypeInfoToTensorInfo(typeInfo, &tensorInfo))
-            let inputName = String(cString: name)
-            guard let tensorInfo else {
-                throw OrtError.message("Model input '\(inputName)' is not a tensor")
-            }
-            signatures[inputName] = OrtInputSignature(
-                elementType: try Self.tensorElementType(api, info: tensorInfo),
-                shape: try Self.tensorDimensions(api, info: tensorInfo)
-            )
-        }
-        inputs = signatures
+    func embed(_ waveform: [Float]) throws -> [Float]? {
+        guard waveform.count == 320_000 else { throw InferenceError.message("Invalid waveform size") }
+        var output = [Float](repeating: 0, count: 384)
+        let ok = withExtendedLifetime(self) { lj_infer_audio(handle, waveform, &output) }
+        return ok ? output : nil
     }
 
-    func run(
-        floats: [FloatInput],
-        int64s: [Int64Input],
-        output: String,
-        outputCount: Int
-    ) throws -> [Float] {
-        let api = runtime.api
-        for input in floats {
-            try checkInput(
-                name: input.name, shape: input.shape,
-                elementType: ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
-            )
-        }
-        for input in int64s {
-            try checkInput(
-                name: input.name, shape: input.shape,
-                elementType: ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64
-            )
-        }
-        var values: [OpaquePointer?] = []
-        var allocations: [UnsafeMutableRawPointer] = []
-        defer {
-            values.forEach { if let value = $0 { api.pointee.ReleaseValue(value) } }
-            allocations.forEach { $0.deallocate() }
-        }
-        for input in floats {
-            let pointer = UnsafeMutablePointer<Float>.allocate(capacity: input.values.count)
-            pointer.initialize(from: input.values, count: input.values.count)
-            allocations.append(UnsafeMutableRawPointer(pointer))
-            var value: OpaquePointer?
-            try input.shape.withUnsafeBufferPointer { shape in
-                try OrtRuntime.check(api, api.pointee.CreateTensorWithDataAsOrtValue(
-                    runtime.memoryInfo,
-                    UnsafeMutableRawPointer(pointer),
-                    input.values.count * MemoryLayout<Float>.stride,
-                    shape.baseAddress, shape.count,
-                    ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &value
-                ))
-            }
-            values.append(value)
-        }
-        for input in int64s {
-            let pointer = UnsafeMutablePointer<Int64>.allocate(capacity: input.values.count)
-            pointer.initialize(from: input.values, count: input.values.count)
-            allocations.append(UnsafeMutableRawPointer(pointer))
-            var value: OpaquePointer?
-            try input.shape.withUnsafeBufferPointer { shape in
-                try OrtRuntime.check(api, api.pointee.CreateTensorWithDataAsOrtValue(
-                    runtime.memoryInfo,
-                    UnsafeMutableRawPointer(pointer),
-                    input.values.count * MemoryLayout<Int64>.stride,
-                    shape.baseAddress, shape.count,
-                    ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &value
-                ))
-            }
-            values.append(value)
-        }
+    func tokenStates(_ ids: [Int64]) throws -> [Float] {
+        guard (1...48).contains(ids.count) else { throw InferenceError.message("Invalid text length") }
+        var output = [Float](repeating: 0, count: ids.count * 384)
+        let ok = withExtendedLifetime(self) { lj_infer_text(handle, ids, ids.count, &output) }
+        guard ok else { throw InferenceError.message("Text inference failed") }
+        return output
+    }
 
-        let allInputNames: [String] = floats.map { $0.name } + int64s.map { $0.name }
-        let inputNameStorage: [UnsafeMutablePointer<CChar>?] = allInputNames.map { name in
-            strdup(name)
+    func classify(_ embeddings: [Float]) throws -> [Float] {
+        guard !embeddings.isEmpty, embeddings.count.isMultiple(of: 384) else {
+            throw InferenceError.message("Invalid semantic batch")
         }
-        let outputNameStorage: [UnsafeMutablePointer<CChar>?] = [strdup(output)]
-        let inputNames: [UnsafePointer<CChar>?] = inputNameStorage.map { pointer in
-            guard let pointer else { return nil }
-            return UnsafePointer<CChar>(pointer)
-        }
-        let outputNames: [UnsafePointer<CChar>?] = outputNameStorage.map { pointer in
-            guard let pointer else { return nil }
-            return UnsafePointer<CChar>(pointer)
-        }
-        defer {
-            inputNameStorage.forEach { free($0) }
-            outputNameStorage.forEach { free($0) }
-        }
-        var outputValue: OpaquePointer?
-        try inputNames.withUnsafeBufferPointer { names in
-            try values.withUnsafeBufferPointer { tensors in
-                try outputNames.withUnsafeBufferPointer { outputs in
-                    try OrtRuntime.check(api, api.pointee.Run(
-                        session, nil,
-                        names.baseAddress,
-                        tensors.baseAddress, values.count,
-                        outputs.baseAddress, 1, &outputValue
-                    ))
+        let rows = embeddings.count / 384
+        var output = [Float](repeating: 0, count: rows * 27)
+        try withExtendedLifetime(self) {
+            try embeddings.withUnsafeBufferPointer { input in
+                try output.withUnsafeMutableBufferPointer { result in
+                    // The shared FFI bounds each batch to 4096 rows.
+                    for start in stride(from: 0, to: rows, by: 4096) {
+                        guard lj_infer_semantic(
+                            handle, input.baseAddress?.advanced(by: start * 384), min(4096, rows - start),
+                            result.baseAddress?.advanced(by: start * 27)
+                        ) else { throw InferenceError.message("Semantic inference failed") }
+                    }
                 }
             }
         }
-        guard let outputValue else { throw OrtError.message("Model returned no output") }
-        defer { api.pointee.ReleaseValue(outputValue) }
-        // The caller's constant says how many floats it expects; the graph says how many exist.
-        // Read the graph's answer first, and never hand back a buffer sized by the constant alone.
-        let elementCount = try Self.checkedElementCount(
-            api, value: outputValue, name: output, expected: outputCount
-        )
-        var raw: UnsafeMutableRawPointer?
-        try OrtRuntime.check(api, api.pointee.GetTensorMutableData(outputValue, &raw))
-        guard let floats = raw?.assumingMemoryBound(to: Float.self) else {
-            throw OrtError.message("Model output '\(output)' was not float32")
-        }
-        return Array(UnsafeBufferPointer(start: floats, count: elementCount))
-    }
-
-    /// Verifies one tensor against the graph's declared input: a type or shape that drifted from
-    /// the bundled model has to fail here, named, rather than inside ONNX Runtime.
-    private func checkInput(
-        name: String, shape: [Int64], elementType: ONNXTensorElementDataType
-    ) throws {
-        guard let declared = inputs[name] else {
-            throw OrtError.message("Model has no input named '\(name)'")
-        }
-        guard declared.elementType.rawValue == elementType.rawValue else {
-            throw OrtError.message(
-                "Model input '\(name)' is \(ortElementTypeName(declared.elementType)), " +
-                    "expected \(ortElementTypeName(elementType))"
-            )
-        }
-        guard declared.shape.count == shape.count else {
-            throw OrtError.message(
-                "Model input '\(name)' has rank \(declared.shape.count) " +
-                    "\(ortShapeText(declared.shape)), given rank \(shape.count) \(ortShapeText(shape))"
-            )
-        }
-        for index in shape.indices where declared.shape[index] >= 0 && declared.shape[index] != shape[index] {
-            throw OrtError.message(
-                "Model input '\(name)' expects shape \(ortShapeText(declared.shape)), " +
-                    "given \(ortShapeText(shape))"
-            )
-        }
-    }
-
-    /// Returns the element count the output tensor really has, after checking its element type and
-    /// shape against the constants the caller built its request from. Android refuses a model whose
-    /// embedding size differs with a typed backend failure; the error thrown here reaches the same
-    /// place, and no memory outside the tensor is ever read.
-    private static func checkedElementCount(
-        _ api: UnsafePointer<OrtApi>, value: OpaquePointer, name: String, expected: Int
-    ) throws -> Int {
-        var info: OpaquePointer?
-        try OrtRuntime.check(api, api.pointee.GetTensorTypeAndShape(value, &info))
-        guard let info else {
-            throw OrtError.message("Model returned no shape for output '\(name)'")
-        }
-        defer { api.pointee.ReleaseTensorTypeAndShapeInfo(info) }
-        let elementType = try tensorElementType(api, info: info)
-        guard elementType.rawValue == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT.rawValue else {
-            throw OrtError.message(
-                "Model output '\(name)' is \(ortElementTypeName(elementType)), expected float32"
-            )
-        }
-        let shape = try tensorDimensions(api, info: info)
-        var count = 1
-        for dimension in shape {
-            guard dimension >= 0 else {
-                throw OrtError.message(
-                    "Model output '\(name)' kept an unresolved dimension \(ortShapeText(shape))"
-                )
-            }
-            let (product, overflow) = count.multipliedReportingOverflow(by: Int(dimension))
-            guard !overflow else {
-                throw OrtError.message("Model output '\(name)' is too large: \(ortShapeText(shape))")
-            }
-            count = product
-        }
-        guard count == expected else {
-            throw OrtError.message(
-                "Model output '\(name)' has \(count) elements \(ortShapeText(shape)), " +
-                    "expected \(expected)"
-            )
-        }
-        return count
-    }
-
-    private static func tensorElementType(
-        _ api: UnsafePointer<OrtApi>, info: OpaquePointer
-    ) throws -> ONNXTensorElementDataType {
-        var elementType = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED
-        try OrtRuntime.check(api, api.pointee.GetTensorElementType(info, &elementType))
-        return elementType
-    }
-
-    private static func tensorDimensions(
-        _ api: UnsafePointer<OrtApi>, info: OpaquePointer
-    ) throws -> [Int64] {
-        var dimensionCount = 0
-        try OrtRuntime.check(api, api.pointee.GetDimensionsCount(info, &dimensionCount))
-        guard dimensionCount > 0 else { return [] }
-        var dimensions = [Int64](repeating: 0, count: dimensionCount)
-        try dimensions.withUnsafeMutableBufferPointer { buffer in
-            try OrtRuntime.check(
-                api, api.pointee.GetDimensions(info, buffer.baseAddress, dimensionCount)
-            )
-        }
-        return dimensions
+        return output
     }
 }
 
-private enum OrtError: LocalizedError {
+private enum InferenceError: LocalizedError {
     case message(String)
+    case audioRejected
+
     var errorDescription: String? {
-        if case let .message(value) = self { return value }
-        return "Local inference failed"
+        switch self {
+        case let .message(value): return value
+        case .audioRejected: return "Music inference failed"
+        }
     }
 }
 

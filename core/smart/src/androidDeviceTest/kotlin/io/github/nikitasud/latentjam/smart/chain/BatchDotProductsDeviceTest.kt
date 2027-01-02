@@ -42,8 +42,8 @@ class BatchDotProductsDeviceTest {
         assumeTrue(Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a")
         assumeTrue(InstrumentationRegistry.getArguments().getString("batchDotsBenchmark") == "1")
         val random = Random(71236)
-        for (n in listOf(3_000, 10_000)) {
-            val dim = 960
+        for (n in listOf(128, 256, 512, 1_024, 1_204, 2_048, 3_000, 10_000)) {
+            val dim = if (n <= 2_048) 384 else 960
             val matrix = FloatArray(n * dim) { random.nextFloat() - 0.5f }
             val query = FloatArray(dim) { random.nextFloat() - 0.5f }
             val rows = IntArray(n) { it }

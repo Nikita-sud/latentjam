@@ -1,11 +1,11 @@
 # The S384 sound model (since 1.0.0)
 
-The app uses the 2,994,310-byte S384-C encoder. Starting from step 62,500, the student
-matched its frozen FP32 outputs through 6,000 updates with quantized projection weights and
-2,000 more with quantized activations and INT8 weights in the remaining convolutions. The
-export uses 45 Q4 projections with 32 weights per block and 97 activation ranges.
+The app uses the 2,703,575-byte fp_window encoder, trained from random weights. From its
+step 48,000 the student matched its own frozen FP32 outputs through 6,000 updates with quantized
+projection weights and 1,500 more with quantized activations and INT8 weights in the remaining
+convolutions. The export uses 45 Q4 projections with 32 weights per block and 97 activation ranges.
 
-The 27-score FP32 head retains the weights fitted on the earlier S384-C B32 export.
+The 27-score FP32 head retains the weights fitted on S384-C, an earlier encoder.
 Audio and text each have 384 components. The app scores them in separate spaces.
 
 ## A separate test installation
@@ -16,7 +16,7 @@ and history beside the installed one. The usual IDs stay for builds without the 
 `PRODUCT_BUNDLE_IDENTIFIER=io.github.nikitasud.latentjam.kmp.preview` in the local Xcode build. A build with an injected
 IDE ABI can set `android:testOnly` and prevent normal installation: verify the final manifest.
 
-The reduced ARM64 runtime runs these graphs too: see the [runtime procedure](../tools/runtime/README.md).
+Both platforms run all three graphs with [lj-infer](../core/inference/README.md). See the [runtime checks](../tools/runtime/README.md) for build and verification steps.
 
 ## Starting a SMART queue
 
@@ -42,9 +42,22 @@ This preserves the initial mix of audio, text and personal evidence. The rule do
 apply to top-ups, manual queue generation, or plans touching a marked playlist. An empty
 walk cache alone does not imply fresh playback. Later plans still use the actual played order.
 
+For the first pick of a fresh start, two other readings of the same evidence are tried. Only when each of
+them names the same track as the ordinary reading are the two used together for that pick, which may then
+change it. Otherwise the ordinary pick stays. This does not depend on the habits setting.
+
+With habits enabled, at least one earlier play and a seed outside the marked playlists, a fresh
+start also uses the current session (`ListeningContext`): what played in the last half hour, what played right before or
+after the seed in the past, songs completed again on another occasion, and skips of the last four weeks.
+In a library without marked playlists, the opening ten are then put in order, first by `ExactOpening`
+(unless the listener has just skipped a track), then by `SessionOrder` and `Arrange`. They change the order within places 2 to 10, and
+keep the first pick, the eleventh track and the end of the plan. `SessionOrder` and `Arrange` need the
+semantic scores of these eleven tracks. Scores that are not in memory are computed for the plan; if the
+head cannot run then, the order `ExactOpening` left stays.
+
 ## Upgrade behavior
 
-- An upgrade analyses the library again into a new audio index keyed by `s384-c62500-qat-b32-v2`. The index and the energy
+- An upgrade analyses the library again into a new audio index keyed by `fp-window48000-bn-qat-b32-51495f03-v1`. The index and the energy
   scores of the earlier models are deleted when the first part of the new one has been saved, so an older version of the
   app analyses everything once more. A half-precision audio row occupies 768 bytes plus identity and storage overhead.
 - The semantic head has its own version. Changing it invalidates cached energy scores independently of

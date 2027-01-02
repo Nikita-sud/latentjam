@@ -70,6 +70,26 @@ class VersionedIndexStoreTest {
     }
 
     @Test
+    fun aReplacedFileThatCouldNotBeDeletedGoesAfterTheNextSave() = runTest {
+        files["smart_index.A.bin"] = "A" to row(1f)
+        files["smart_index.C.bin"] = "C" to row(3f)
+        var failures = 1
+        val store = VersionedIndexStore("smart_index", replaced = listOf("A", "C")) { name ->
+            val real = file(name)
+            object : IndexStore by real {
+                override suspend fun clear() {
+                    if (name == "smart_index.A.bin" && failures-- > 0) error("busy")
+                    real.clear()
+                }
+            }
+        }
+        store.save("B", row(2f))
+        assertEquals(setOf("smart_index.A.bin", "smart_index.B.bin"), files.keys)
+        store.save("B", row(2f))
+        assertEquals(setOf("smart_index.B.bin"), files.keys)
+    }
+
+    @Test
     fun theFilesOfAReplacedVersionGoOnceTheNewOneIsSaved() = runTest {
         files["smart_index.A.bin"] = "A" to row(1f)
         files["smart_index.C.bin"] = "C" to row(3f)

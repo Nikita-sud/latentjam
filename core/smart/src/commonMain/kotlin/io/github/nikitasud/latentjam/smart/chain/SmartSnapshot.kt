@@ -112,6 +112,9 @@ internal class SmartSnapshot private constructor(
 ) {
     val size: Int get() = tracks.size
 
+    /** Immutable for this snapshot. A rebuilt snapshot sees the new metadata and order. */
+    val queueLabels: QueueClasses.Labels by lazy { QueueClasses.Labels(tracks) }
+
     /** This snapshot with [penalty] (one per row, row order) as its hub penalty; everything else is shared. */
     fun withHubPenalty(penalty: FloatArray): SmartSnapshot {
         require(penalty.size == size) { "hub penalty for ${penalty.size} rows, snapshot has $size" }
@@ -126,7 +129,7 @@ internal class SmartSnapshot private constructor(
         matrix: FloatArray, dim: Int, query: FloatArray, offset: Int,
         rows: IntArray, count: Int, out: FloatArray,
     ) {
-        if (count >= 2_048 && dim >= 16 &&
+        if (dim >= 16 && count >= batchDotProducts.minBatchRows(dim) &&
             batchDotProducts.compute(matrix, dim, query, offset, rows, count, out)
         ) return
         BatchDotProducts.Portable.compute(matrix, dim, query, offset, rows, count, out)
@@ -226,7 +229,17 @@ internal class SmartSnapshot private constructor(
             hubPenaltyOf: ((List<TrackId>) -> FloatArray?)? = null,
             descriptorOf: (SmartTrack) -> FloatArray? = SmartTrack::descriptor,
         ): SmartSnapshot? {
-            val usable = tracks.filter { it.audioRow.size == AUDIO_DIM && norm(it.audioRow) >= DEGENERATE_NORM_EPS }
+            // Mapped rows unpack a half at every access. Save the exact scale during validation.
+            val audioScales = FloatArray(tracks.size)
+            val usable = ArrayList<SmartTrack>(tracks.size)
+            for (track in tracks) {
+                if (track.audioRow.size != AUDIO_DIM) continue
+                val length = norm(track.audioRow)
+                if (length >= DEGENERATE_NORM_EPS) {
+                    audioScales[usable.size] = 1f / length.coerceAtLeast(1e-12f)
+                    usable.add(track)
+                }
+            }
             val n = usable.size
             if (n == 0) return null
 
@@ -236,8 +249,9 @@ internal class SmartSnapshot private constructor(
             // rows keep the input arrays and apply their scale where they are read (see ScaledRows).
             val raw = ScaledRows(
                 Array(n) { usable[it].audioRow },
-                FloatArray(n) { 1f / norm(usable[it].audioRow).coerceAtLeast(1e-12f) },
+                if (n == audioScales.size) audioScales else audioScales.copyOf(n),
                 AUDIO_DIM,
+                kernel = batchDotProducts,
             )
 
             // Centered + renormalised rows, read through the raw rows: the corpus mean and one scale per row.
@@ -261,34 +275,27 @@ internal class SmartSnapshot private constructor(
             val centered = RecomputedCentredRows(raw, mean, centeredScales, has = null)
 
             // Text: unit rows kept as the inputs (rawText), centred through them like audio.
-            val textHas = BooleanArray(n)
-            var anyText = false
-            val textVectors = Array<StoredVectorRow?>(n) { i ->
-                val v = usable[i].textRow
-                if (v != null && v.size == TEXT_DIM && norm(v) > 1e-9f) {
-                    textHas[i] = true
-                    anyText = true
-                    v
-                } else {
-                    null
+            fun unitText(has: BooleanArray, read: (SmartTrack) -> StoredVectorRow?): ScaledRows? {
+                val scales = FloatArray(n)
+                val vectors = arrayOfNulls<StoredVectorRow>(n)
+                for (i in 0 until n) {
+                    val v = read(usable[i]) ?: continue
+                    if (v.size != TEXT_DIM) continue
+                    val length = norm(v)
+                    if (length > 1e-9f) {
+                        has[i] = true
+                        scales[i] = 1f / length.coerceAtLeast(1e-12f)
+                        vectors[i] = v
+                    }
                 }
+                return if (has.any { it }) ScaledRows(vectors, scales, TEXT_DIM) else null
             }
-            val hasText = if (anyText) textHas else null
-            val rawText = if (hasText == null) null else ScaledRows(
-                textVectors,
-                FloatArray(n) { if (textHas[it]) 1f / norm(textVectors[it]!!).coerceAtLeast(1e-12f) else 0f },
-                TEXT_DIM,
-            )
+            val textHas = BooleanArray(n)
+            val rawText = unitText(textHas) { it.textRow }
+            val hasText = if (rawText == null) null else textHas
             val text = rawText?.let { centredThrough(it, textHas) }
-            // Engine B: artist-free text rows, centred the same way.
             val semHas = BooleanArray(n)
-            val semVectors = Array<StoredVectorRow?>(n) { i ->
-                usable[i].semTextRow?.takeIf { it.size == TEXT_DIM && norm(it) > 1e-9f }?.also { semHas[i] = true }
-            }
-            val semanticText = if (semHas.none { it }) null else centredThrough(
-                ScaledRows(semVectors, FloatArray(n) { if (semHas[it]) 1f / norm(semVectors[it]!!).coerceAtLeast(1e-12f) else 0f }, TEXT_DIM),
-                semHas,
-            )
+            val semanticText = unitText(semHas) { it.semTextRow }?.let { centredThrough(it, semHas) }
             // One width per snapshot: the first usable descriptor sets it, and rows of another width
             // count as absent rather than being truncated.
             val descriptorDim = usable.firstNotNullOfOrNull { track ->
@@ -388,8 +395,8 @@ internal class SmartSnapshot private constructor(
          * [computeHubPenalty] over rows read a block at a time: the anchors (at most [HUB_ANCHOR_SAMPLE] rows) are
          * centred once into a [scratch] store, and [HUB_ROW_BLOCK] rows at a time are scored against them. Each row
          * still meets the anchors in the same order, with the same products summed in the same order, so every top-k
-         * slot and every penalty is the matrix loop's float. A block's products with one anchor go through [kernel]
-         * (each row summed in d order, as [batchDots] does), which is what makes the 10,000 × 1,024 products affordable.
+         * slot and every penalty is the matrix loop's float. The kernel may instead pack the same anchors once
+         * and score a whole block in one call, keeping the same dimension order as [batchDots].
          */
         internal fun computeHubPenalty(
             centered: CentredRows,
@@ -593,7 +600,11 @@ internal class ScaledRows(
     private val vectors: Array<out StoredVectorRow?>,
     private val scales: FloatArray,
     val dim: Int,
+    kernel: BatchDotProducts? = null,
 ) {
+    // Prepared once per immutable snapshot. No mutable scan scratch is shared across plans.
+    internal val halfDots = kernel?.halfRows(vectors, scales, dim)
+
     /** Rows that are heap arrays, as the arrays (null for absent rows and for rows read through [vectors]). */
     private val arrays: Array<FloatArray?> = Array(vectors.size) { (vectors[it] as? ArrayVectorRow)?.values }
 
@@ -617,13 +628,20 @@ internal class ScaledRows(
 
     /** Writes [row] into [out] from [offset]. */
     fun copyInto(row: Int, out: FloatArray, offset: Int = 0) {
-        val vector = values(row, FloatArray(dim))
+        val vector = vectors[row]
         if (vector == null) {
             out.fill(0f, offset, offset + dim)
             return
         }
         val scale = scales[row]
-        for (d in 0 until dim) out[offset + d] = vector[d] * scale
+        val array = arrays[row]
+        if (array != null) {
+            for (d in 0 until dim) out[offset + d] = array[d] * scale
+        } else {
+            // Widen directly into the caller's window, including non-zero block offsets.
+            vector.copyInto(out, offset)
+            for (d in 0 until dim) out[offset + d] *= scale
+        }
     }
 
     fun row(row: Int): FloatArray = FloatArray(dim).also { copyInto(row, it) }
@@ -639,6 +657,7 @@ internal class ScaledRows(
 
     /** [batchDots] over these rows: the same order, four rows side by side, so the same floats. */
     fun dots(query: FloatArray, offset: Int, rows: IntArray, count: Int, out: FloatArray) {
+        if (halfDots?.compute(query, offset, rows, count, out, null, null) == true) return
         val scratch0 = FloatArray(dim)
         val scratch1 = FloatArray(dim)
         val scratch2 = FloatArray(dim)
@@ -730,12 +749,28 @@ internal fun batchDots(
     }
 }
 
+/** Exact gather from mapped audio. On refusal the caller rewrites all selected slots. */
+internal fun interface HalfRowDots {
+    fun compute(
+        query: FloatArray, offset: Int, rows: IntArray, count: Int, out: FloatArray,
+        mean: FloatArray?, centeredScales: FloatArray?,
+    ): Boolean
+}
+
 /** Optional platform kernel. False leaves [out] untouched and requests the portable implementation. */
 internal fun interface BatchDotProducts {
     fun compute(
         matrix: FloatArray, dim: Int, query: FloatArray, offset: Int,
         rows: IntArray, count: Int, out: FloatArray,
     ): Boolean
+
+    /** Platform dispatch cost varies. Keep the original crossover on unmeasured targets. */
+    fun minBatchRows(dim: Int): Int = 2_048
+
+    fun halfRows(vectors: Array<out StoredVectorRow?>, scales: FloatArray, dim: Int): HalfRowDots? = null
+
+    /** Optional one-pass layout. When unavailable, HubPass uses its usual scratch store. */
+    fun packedHub(dim: Int, candidates: Int, anchors: IntArray?, k: Int): PackedHub? = null
 
     companion object {
         val Portable = BatchDotProducts { matrix, dim, query, offset, rows, count, out ->
@@ -745,6 +780,12 @@ internal fun interface BatchDotProducts {
     }
 }
 
+/** A pass owns its anchors. False from [score] requests the same per-anchor path via [copyAnchor]. */
+internal interface PackedHub {
+    fun add(row: FloatArray)
+    fun copyAnchor(c: Int, out: FloatArray)
+    fun score(rows: FloatArray, start: Int, count: Int, penalty: FloatArray): Boolean
+}
 
 /**
  * One [SmartSnapshot.computeHubPenalty] pass, fed a block of rows at a time so that a caller may read the rows in
@@ -777,7 +818,8 @@ internal class HubPass(
     val candidates: Int = anchors?.size ?: n
     val k: Int = SmartSnapshot.HUB_TOPK.coerceAtMost(candidates - 1)
     private val penalty = FloatArray(n)
-    private val anchorRows = if (k > 0) scratch.create(dim, "hub") else null
+    private val packed = if (k > 0) kernel.packedHub(dim, candidates, anchors, k) else null
+    private val anchorRows = if (k > 0 && packed == null) scratch.create(dim, "hub") else null
     private val block = minOf(SmartSnapshot.HUB_ROW_BLOCK, n)
     private val top = FloatArray(block * k.coerceAtLeast(0))
     private val anchor = FloatArray(dim)
@@ -788,7 +830,7 @@ internal class HubPass(
     fun anchorRow(c: Int): Int = anchors?.get(c) ?: c
 
     fun addAnchor(row: FloatArray) {
-        checkNotNull(anchorRows).append(row.copyOf())
+        if (packed != null) packed.add(row) else checkNotNull(anchorRows).append(row.copyOf())
     }
 
     fun sealAnchors() {
@@ -797,11 +839,13 @@ internal class HubPass(
 
     /** Scores rows [start] until [start] + [count] (at most [SmartSnapshot.HUB_ROW_BLOCK]), laid out in [rows]. */
     fun score(rows: FloatArray, start: Int, count: Int) {
-        val anchorRows = checkNotNull(anchorRows)
+        if (packed?.score(rows, start, count, penalty) == true) return
         top.fill(Float.NEGATIVE_INFINITY, 0, count * k)
         for (c in 0 until candidates) {
             val j = anchorRow(c)
-            val values = anchorRows.heapArray(c) ?: anchor.also { anchorRows.row(c).copyInto(it) }
+            val values = anchorRows?.heapArray(c) ?: anchor.also {
+                if (packed != null) packed.copyAnchor(c, it) else checkNotNull(anchorRows).row(c).copyInto(it)
+            }
             if (!kernel.compute(rows, dim, values, 0, local, count, dots)) {
                 batchDots(rows, dim, values, 0, local, count, dots)
             }

@@ -64,4 +64,13 @@ class CodecRetryTest {
         assertNull(decoderForMime("audio/alac", decoders))
         assertNull(decoderForMime("audio/mpeg", emptyList()))
     }
+
+    /** A file the strict lookup refuses is marked invalid for good only when the decoder refuses the format itself. */
+    @Test
+    fun aBusyDecoderSaysNothingAboutTheFile() {
+        assertTrue(java.io.IOException("no codec").startMayPass(othersLive = false))
+        assertTrue(IllegalStateException("busy").startMayPass(othersLive = true))
+        assertFalse(IllegalStateException("refused").startMayPass(othersLive = false))
+        assertFalse(IllegalArgumentException("format").startMayPass(othersLive = true))
+    }
 }

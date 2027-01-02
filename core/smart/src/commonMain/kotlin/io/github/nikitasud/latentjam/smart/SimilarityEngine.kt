@@ -400,6 +400,9 @@ public interface SimilarityEngine {
         return metadataVectors().filterKeys { it in wanted }
     }
 
+    /** Open the optional text encoder when Search becomes visible. Never starts the engine or indexes a track. */
+    public suspend fun warmSearch() {}
+
     /**
      * Finds tracks whose trusted metadata embedding is closest to free-form [query] text.
      *
@@ -416,9 +419,10 @@ public interface SimilarityEngine {
 
     /**
      * Ranks visible, already analysed tracks by the sound described in [query]. An empty result
-     * means the projection or the audio index could not serve this query. No audio is decoded.
+     * means that there is nothing to search yet or nothing found; null, that the search itself failed and may
+     * be tried again. No audio is decoded.
      */
-    public suspend fun soundSearch(query: String, limit: Int = 50): List<ScoredTrack> = emptyList()
+    public suspend fun soundSearch(query: String, limit: Int = 50): List<ScoredTrack>? = emptyList()
 
     /**
      * Starts a new SMART queue: a coherent walk of up to [length] tracks from [seed].

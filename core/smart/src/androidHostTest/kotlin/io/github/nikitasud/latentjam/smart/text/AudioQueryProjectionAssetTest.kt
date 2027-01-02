@@ -22,8 +22,8 @@ class AudioQueryProjectionAssetTest {
     fun shippedWeightsMatchTheProjectionExport() {
         fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
-        assertEquals("4d4c783eebbdd840bf442003fa4e1342254589d5b4ed50d8ba0c0f2ddf2f29ef", digest(linear))
-        assertEquals("5acd60bb06c6d7a56cf20f9c5e1ffde33213d3dba6ceec34b27a3f2e1469c374", digest(words))
+        assertEquals("c4a8c4fecc630cc3a200d5753203e394bafd49dc260d5a0a28b4e35bf5a9d2ad", digest(linear))
+        assertEquals("cf13f3c79bd6a3ed4f9aff10dd77580edf477411b2ccf5429992b9e996fa8ef5", digest(words))
     }
 
     @Test
@@ -41,9 +41,9 @@ class AudioQueryProjectionAssetTest {
             assertEquals(1.0, result.sumOf { it.toDouble() * it }, 1e-5)
             indices.forEachIndexed { i, j -> assertEquals(reference[i], result[j], 1e-5f, "$phrase at $j") }
         }
-        verify(full, "спокойное пианино", -0.03607454f, -0.08585820f, -0.01550681f, 0.08646065f, -0.02790513f, 0.11588857f)
-        verify(full, "heavy metal", -0.07270667f, -0.01810039f, 0.00097448f, -0.01780188f, -0.01937282f, 0.02145815f)
-        verify(base, "heavy metal", -0.03978382f, -0.08893262f, -0.06358530f, 0.01843613f, 0.02515979f, 0.03812388f)
+        verify(full, "спокойное пианино", -0.0164796000f, -0.0850899200f, -0.0156006100f, 0.0677632000f, -0.0474770700f, 0.1023265900f)
+        verify(full, "heavy metal", -0.0956521500f, -0.0072034500f, 0.0103005200f, -0.0007116400f, -0.0099305700f, 0.0384963900f)
+        verify(base, "heavy metal", -0.0413431300f, -0.0959464200f, -0.0579435800f, -0.0016992600f, 0.0119420700f, 0.0257276100f)
         assertContentEquals(original, input)
     }
 

@@ -58,9 +58,10 @@ internal object SemanticZ {
         if (rows == null) return null
         val has = rows.has ?: return null
         if (refRow < 0 || refRow >= has.size || !has[refRow]) return null
+        val query = rows.row(refRow)
         val sims = FloatArray(poolRows.size) { k ->
             val row = poolRows[k]
-            if (row in has.indices && has[row]) rows.dot(refRow, row) else Float.NaN
+            if (row in has.indices && has[row]) rows.dotWith(query, row) else Float.NaN
         }
         return standardize(sims)
     }

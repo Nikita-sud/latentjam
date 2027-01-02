@@ -6,9 +6,6 @@ package io.github.nikitasud.latentjam.smart
 
 import io.github.nikitasud.latentjam.smart.chain.AndroidBatchDotProducts
 import io.github.nikitasud.latentjam.smart.chain.BatchDotProducts
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
@@ -18,7 +15,6 @@ import io.github.nikitasud.latentjam.smart.di.smartEngineBTextQualifier
 import io.github.nikitasud.latentjam.smart.di.smartLayoutQualifier
 import io.github.nikitasud.latentjam.smart.di.smartTextIndexQualifier
 import io.github.nikitasud.latentjam.smart.text.readExactly
-import java.nio.FloatBuffer
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.sqrt
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,7 +28,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 
 /**
- * Android [EmbeddingBackend]: ONNX Runtime over LatentJam's MNv4 audio
+ * Android [EmbeddingBackend]: lj-infer over LatentJam's MNv4 audio
  * encoder (`mnv4-conv-m-distill-mw`, an EfficientAT-family student).
  *
  * ### Model contract (fixed by the research-side export; do not drift)
@@ -47,9 +43,7 @@ import org.koin.dsl.module
  * direction to mean-then-normalize). Deterministic windows make embeddings
  * reproducible across re-indexing runs.
  *
- * Threading: the engine serializes calls on a low-priority worker and the ORT session is explicitly
- * single-threaded. ORT's default native pool otherwise occupies several cores even though the
- * calling coroutine has parallelism one, starving UI rendering during first-run indexing.
+ * Inference takes one window at a time under the engine's lock on a low-priority worker.
  * [embedEach] decodes the next tracks on [decodeWorkers] background-priority threads while the
  * current one runs inference; decoding is mostly waiting on the platform codec, so a few in flight
  * multiply indexing speed. Inference stays one track at a time, in order. Every decode runs on those
@@ -59,11 +53,17 @@ import org.koin.dsl.module
 internal class OnnxEmbeddingBackend(
     private val context: Context,
     private val config: SmartEngineConfig,
-) : EmbeddingBackend {
+    /** Explicit modes are used by the device parity and timing tests. The app follows the device policy. */
+    private val parallelAudio: Boolean? = null,
+) : EmbeddingBackend, DecoderRevision {
+
+    override val failureRevision: String?
+        get() = if (DesktopAnalysis.bundled) "audio-failure-v3-desktop" else null
 
     private val decoder = AndroidAudioDecoder(context)
-    private var session: OrtSession? = null
-    private var semanticSession: OrtSession? = null
+    private val helperCapable by lazy { parallelAudio ?: AudioHelperPolicy.supportedOn(context) }
+    private var session: InferenceSession? = null
+    private var semanticSession: InferenceSession? = null
 
     /**
      * Tracks decoding at once while inference runs: one on a low-RAM device, two with four cores or
@@ -127,9 +127,11 @@ internal class OnnxEmbeddingBackend(
         return try {
             val assetPath = config.modelLocator ?: DEFAULT_ASSET_PATH
             // One copy of the model on the heap, not readBytes()' two (see readExactly).
-            val modelBytes = context.assets.open(assetPath).use { it.readExactly() }
-            // The shipped encoder runs its pointwise convolutions on LatentJam's own 4-bit operator.
-            session = createOrtSession(modelBytes, operators = true)
+            session = InferenceSession(
+                context.assets.open(assetPath).use { it.readExactly() },
+                InferenceSession.Graph.Audio,
+                parallelAudio = helperCapable,
+            )
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(
@@ -152,7 +154,7 @@ internal class OnnxEmbeddingBackend(
                 "semantic head paired with $pairedEncoder, the bundled encoder is $encoder"
             }
             val semanticBytes = context.assets.open(SEMANTIC_ASSET_PATH).use { it.readExactly() }
-            semanticSession = createOrtSession(semanticBytes)
+            semanticSession = InferenceSession(semanticBytes, InferenceSession.Graph.Semantic)
             Result.success(Unit)
         } catch (failure: Throwable) {
             Result.failure(
@@ -238,16 +240,14 @@ internal class OnnxEmbeddingBackend(
         val backoff = CodecBackoff()
         return try {
             val uri = Uri.parse(audioUri)
-            val windows = windowStartsMs(descriptor.durationMs).associateWith { startMs ->
-                decoder.decodeWindowMono(
-                    uri = uri,
-                    startMs = startMs,
-                    targetSampleRate = SAMPLE_RATE,
-                    targetSamples = WINDOW_SAMPLES,
-                    isCancelled = { !decodeContext.isActive },
-                    backoff = backoff,
-                )
-            }
+            val windows = decoder.decodeAnalysisWindows(
+                uri = uri,
+                startsMs = windowStartsMs(descriptor.durationMs),
+                targetSampleRate = SAMPLE_RATE,
+                targetSamples = WINDOW_SAMPLES,
+                isCancelled = { !decodeContext.isActive },
+                backoff = backoff,
+            )
             Prefetched(windows, backoff)
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -285,29 +285,24 @@ internal class OnnxEmbeddingBackend(
             var unavailableTrackLocal = true
             var backendContractFailure: String? = null
 
+            // Sample once per analysis track, outside the inference mutex. Seeds share the model but leave
+            // its helper parked. A pacing change never reloads weights, restarts workers or changes row order.
+            val useHelper = parallelAudio ?: (lane === decoding && !slow && helperCapable &&
+                AudioHelperPolicy.availableNow(context))
             fun inferStable(waveform: FloatArray, startMs: Long): FloatArray? {
-                var appliedGain = 1f
-                for (targetGain in INFERENCE_GAINS) {
-                    val scale = targetGain / appliedGain
-                    if (scale != 1f) {
-                        for (index in waveform.indices) waveform[index] *= scale
-                    }
-                    appliedGain = targetGain
-                    val embedding = runWindow(activeSession, waveform)
-                    if (embedding.size != config.embeddingDim) {
-                        backendContractFailure =
-                            "Model produced ${embedding.size}-dim embedding, expected " +
-                            config.embeddingDim
-                        return null
-                    }
-                    if (isUsableEmbedding(embedding)) return embedding
+                val embedding = inferWithAudioGains(waveform) { activeSession.audio(it, callerOnly = !useHelper) }
+                if (embedding != null) {
+                    if (embedding.size == config.embeddingDim) return embedding
+                    backendContractFailure =
+                        "Model produced ${embedding.size}-dim embedding, expected " + config.embeddingDim
+                    return null
                 }
                 // Decoding and inference both completed normally, and gain retries make this
                 // stable for the current bytes. Treat it like an invalid track, not a transient
                 // model/session failure, so the unchanged media does not wake the model forever.
                 invalidAudioFailure =
                     "Model produced a non-finite or zero-norm embedding at ${startMs}ms " +
-                    waveformSummary(waveform, appliedGain)
+                    waveformSummary(waveform, INFERENCE_GAINS.last())
                 return null
             }
 
@@ -430,33 +425,18 @@ internal class OnnxEmbeddingBackend(
             return backendSemanticFailure("Semantic head received an invalid embedding batch")
         }
         return try {
-            val flattened = FloatArray(embeddings.size * config.embeddingDim)
-            for (row in embeddings.indices) {
-                embeddings[row].copyInto(
-                    destination = flattened,
-                    destinationOffset = row * config.embeddingDim,
-                )
+            // Bound the temporary tensors even for a caller submitting its entire library.
+            val result = ArrayList<FloatArray>(embeddings.size)
+            val width = TrackSemantics.OUTPUT_SIZE
+            for (start in embeddings.indices step 256) {
+                currentCoroutineContext().ensureActive()
+                val rows = minOf(256, embeddings.size - start)
+                val flattened = FloatArray(rows * config.embeddingDim)
+                for (i in 0 until rows) embeddings[start + i].copyInto(flattened, i * config.embeddingDim)
+                val scores = activeSession.semantic(flattened, rows)
+                for (i in 0 until rows) result.add(scores.copyOfRange(i * width, (i + 1) * width))
             }
-            val environment = offlineOrtEnvironment()
-            OnnxTensor.createTensor(
-                environment,
-                FloatBuffer.wrap(flattened),
-                longArrayOf(embeddings.size.toLong(), config.embeddingDim.toLong()),
-            ).use { tensor ->
-                activeSession.run(mapOf(SEMANTIC_INPUT_NAME to tensor)).use { output ->
-                    @Suppress("UNCHECKED_CAST")
-                    val result = output[0].value as Array<FloatArray>
-                    if (
-                        result.size != embeddings.size ||
-                        result.any { it.size != TrackSemantics.OUTPUT_SIZE }
-                    ) {
-                        return backendSemanticFailure(
-                            "Semantic head produced an unexpected output shape",
-                        )
-                    }
-                    Result.success(result.map { it.copyOf() })
-                }
-            }
+            Result.success(result)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {
@@ -471,22 +451,6 @@ internal class OnnxEmbeddingBackend(
         semanticSession = null
         decoding.close()
         seedDecoding.close()
-        // The process-global OrtEnvironment is deliberately left open.
-    }
-
-    private fun runWindow(session: OrtSession, waveform: FloatArray): FloatArray {
-        val environment = offlineOrtEnvironment()
-        OnnxTensor.createTensor(
-            environment,
-            FloatBuffer.wrap(waveform),
-            longArrayOf(1, WINDOW_SAMPLES.toLong()),
-        ).use { tensor ->
-            session.run(mapOf(INPUT_NAME to tensor)).use { output ->
-                @Suppress("UNCHECKED_CAST")
-                val result = output[0].value as Array<FloatArray>
-                return result[0]
-            }
-        }
     }
 
     private fun windowStartsMs(durationMs: Long?): List<Long> {
@@ -505,15 +469,6 @@ internal class OnnxEmbeddingBackend(
         if (!norm.isFinite() || norm <= 0f) return false
         for (i in vector.indices) vector[i] /= norm
         return true
-    }
-
-    private fun isUsableEmbedding(vector: FloatArray): Boolean {
-        var sumOfSquares = 0f
-        for (component in vector) {
-            if (!component.isFinite()) return false
-            sumOfSquares += component * component
-        }
-        return sumOfSquares.isFinite() && sumOfSquares > 0f
     }
 
     private fun waveformSummary(waveform: FloatArray, appliedGain: Float): String {
@@ -548,15 +503,36 @@ internal class OnnxEmbeddingBackend(
         const val SAMPLE_RATE = 32_000
         const val WINDOW_SAMPLES = 320_000
         const val WINDOW_MS = WINDOW_SAMPLES * 1000L / SAMPLE_RATE
-        const val INPUT_NAME = "waveform"
         const val DEFAULT_ASSET_PATH = "ml/mnv4_audio.onnx"
         const val SEMANTIC_ASSET_PATH = "ml/universal_semantic_head.onnx"
         const val SEMANTIC_VERSION_PATH = "ml/semantic_version.txt"
         const val EMBEDDING_VERSION_PATH = "ml/embedding_version.txt"
-        const val SEMANTIC_INPUT_NAME = "embedding"
         val WINDOW_POSITIONS = listOf(0.2, 0.5, 0.8)
-        val INFERENCE_GAINS = listOf(1f, 0.5f, 0.25f)
     }
+}
+
+private val INFERENCE_GAINS = floatArrayOf(1f, 0.5f, 0.25f)
+
+/**
+ * Consumes a decoded window in place. A native rejection can mean a non-finite output.
+ * Only a completed inference can establish a durable invalid-audio result. A refused
+ * run at every gain remains a backend failure. Contract errors propagate immediately.
+ */
+internal inline fun inferWithAudioGains(waveform: FloatArray, infer: (FloatArray) -> FloatArray?): FloatArray? {
+    var anyResult = false
+    var appliedGain = 1f
+    for (gain in INFERENCE_GAINS) {
+        val scale = gain / appliedGain
+        if (scale != 1f) for (i in waveform.indices) waveform[i] *= scale
+        appliedGain = gain
+        val embedding = infer(waveform) ?: continue
+        anyResult = true
+        var squaredNorm = 0f
+        for (component in embedding) squaredNorm += component * component
+        if (squaredNorm.isFinite() && squaredNorm > 0f) return embedding
+    }
+    check(anyResult) { "lj-infer rejected the window at every gain" }
+    return null
 }
 
 /**

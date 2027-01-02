@@ -12,6 +12,8 @@ import io.github.nikitasud.latentjam.smart.text.EntityIndexBytes
 import io.github.nikitasud.latentjam.smart.text.KnowledgePackBytes
 import io.github.nikitasud.latentjam.smart.text.MusicEntityResolver
 import io.github.nikitasud.latentjam.smart.text.TextEncoder
+import io.github.nikitasud.latentjam.smart.personal.PersonalInputs
+import io.github.nikitasud.latentjam.smart.personal.PersonalModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
@@ -931,6 +933,56 @@ internal class DefaultSimilarityEngineTest {
         assertEquals(1, harness.backend.loadModelCalls)
     }
 
+    /** Finish the audio work, then run a lifecycle operation before the engine installs this chunk. */
+    private fun beforeIndexCommit(action: suspend () -> Unit): EmbeddingBackend =
+        object : EmbeddingBackend by FakeEmbeddingBackend() {
+            override fun takeInferenceLock(lock: kotlinx.coroutines.sync.Mutex): Boolean = true
+
+            override suspend fun embedEach(
+                tracks: List<TrackDescriptor>,
+                onResult: suspend (TrackDescriptor, Result<FloatArray>) -> Unit,
+            ) {
+                for (track in tracks) onResult(track, Result.success(floatArrayOf(1f, 0f, 0f)))
+                action()
+            }
+        }
+
+    @Test
+    fun aStaleChunkCannotReopenTextOrRestoreReadyAfterReleaseOrClear() = runTest {
+        for (release in listOf(true, false)) {
+            lateinit var subject: DefaultSimilarityEngine
+            val backend = beforeIndexCommit {
+                if (release) subject.release() else subject.clearAnalysis()
+            }
+            val text = FakeTextEncoder()
+            val store = FakeIndexStore()
+            subject = engine(backend, FakeIndexStore(), text, InMemoryVectorIndex(TextEncoder.TEXT_DIM), store)
+            subject.initialize()
+            val report = subject.indexLibrary(listOf(seed.copy(genre = "Rock")))
+
+            assertEquals(0, report.indexed)
+            assertEquals(if (release) EngineState.Uninitialized else EngineState.Ready(0), subject.state.value)
+            assertEquals(0, text.loads)
+            assertTrue(subject.metadataVectors().isEmpty())
+            assertEquals(0, store.saveCalls)
+        }
+    }
+
+    @Test
+    fun aRescanDuringAudioIndexingKeepsOnlyCurrentMetadata() = runTest {
+        val edited = seed.copy(genre = "Dance")
+        lateinit var subject: DefaultSimilarityEngine
+        val backend = beforeIndexCommit { subject.synchronizeLibrary(listOf(edited), pruneMissing = true) }
+        val text = FakeTextEncoder()
+        subject = engine(backend, FakeIndexStore(), text, InMemoryVectorIndex(TextEncoder.TEXT_DIM), FakeIndexStore())
+        subject.initialize()
+        val report = subject.indexLibrary(listOf(seed.copy(genre = "Rock"), near.copy(genre = "Jazz")))
+
+        assertEquals(1, report.indexed)
+        assertEquals(setOf(seed.id), subject.metadataVectors().keys)
+        assertEquals(listOf("Dance"), text.encodedMetadata)
+    }
+
     // --------------------------------------------------------------- persistence
 
     @Test
@@ -1206,6 +1258,128 @@ internal class DefaultSimilarityEngineTest {
     }
 
     @Test
+    fun decoderChangeLetsFailedTracksRetryAndKeepsSuccessfulEmbeddings() = runTest {
+        val tracks = listOf(seed, near)
+        val first = Harness()
+        first.backend.vectors[seed.id] = floatArrayOf(1f, 0f, 0f)
+        first.engine.initialize()
+        first.engine.synchronizeLibrary(tracks)
+        first.engine.indexLibrary(listOf(seed))
+        first.engine.rememberAudioFailures(listOf(near))
+        assertEquals(setOf(near.id), first.engine.rememberedAudioFailures(tracks).keys)
+        first.engine.release()
+
+        val updated = object : EmbeddingBackend by FakeEmbeddingBackend(), DecoderRevision {
+            override val failureRevision = "new-decoders"
+        }
+        val restarted = engine(updated, first.store)
+        restarted.initialize()
+        restarted.synchronizeLibrary(tracks)
+        assertTrue(restarted.rememberedAudioFailures(tracks).isEmpty())
+        assertEquals(0, restarted.missingFromIndex(listOf(seed.id)))
+        assertEquals(1, restarted.missingFromIndex(listOf(near.id)))
+        restarted.release()
+    }
+
+    @Test
+    fun soundSearchCanBeFirstAfterRestoreAndRetriesACancelledLoad() = runTest {
+        val audio = FloatArray(AUDIO_EMBEDDING_DIM).also { it[0] = 1f }
+        var loads = 0
+        var broken = false
+        val encoder = object : TextEncoder by FakeTextEncoder() {
+            override val supportsSoundSearch = true
+            override suspend fun load(): Result<Unit> =
+                if (++loads == 1) Result.failure(CancellationException("cancelled")) else Result.success(Unit)
+            override fun encodeAudioQuery(query: String): FloatArray =
+                if (broken) error("no memory") else audio.copyOf()
+        }
+        val engine = DefaultSimilarityEngine(
+            backend = FakeEmbeddingBackend(),
+            index = InMemoryVectorIndex(AUDIO_EMBEDDING_DIM),
+            store = FakeIndexStore().apply { snapshots[AUDIO_MODEL_VERSION] = mapOf(seed.id to audio) },
+            config = SmartEngineConfig(modelVersion = AUDIO_MODEL_VERSION),
+            dispatcher = Dispatchers.Default.limitedParallelism(1, "lazy-sound-search"),
+            textEncoder = encoder,
+        )
+        engine.initialize()
+        assertTrue(engine.supportsSoundSearch)
+        assertEquals(emptyList(), engine.soundSearch(" ", 1))
+        assertEquals(0, loads)
+        assertFailsWith<CancellationException> { engine.soundSearch("rock", 1) }
+        repeat(2) { assertEquals(seed.id, engine.soundSearch("rock", 1)?.single()?.trackId) }
+        assertEquals(2, loads)
+        broken = true
+        assertEquals(null, engine.soundSearch("rock", 1), "a failure is not \"nothing found\"")
+        engine.release()
+    }
+
+    @Test
+    fun missingEncoderDoesNotReopenForEachQueryOrInvalidateStoredRows() = runTest {
+        val store = FakeIndexStore().apply {
+            snapshots[TEXT_INDEX_VERSION] = mapOf(seed.id to FloatArray(TextEncoder.TEXT_DIM).also { it[0] = 1f })
+        }
+        var loads = 0
+        val failed = object : TextEncoder by FakeTextEncoder() {
+            override suspend fun load(): Result<Unit> {
+                loads++
+                return Result.failure(IllegalStateException("missing model"))
+            }
+        }
+        val engine = engine(FakeEmbeddingBackend(), FakeIndexStore(), failed, InMemoryVectorIndex(TextEncoder.TEXT_DIM), store)
+        engine.initialize()
+        assertEquals(0, loads)
+        repeat(2) { assertTrue(engine.semanticSearch("rock", 1).isEmpty()) }
+        assertEquals(1, loads)
+        engine.release()
+        assertEquals(setOf(seed.id), store.snapshots[TEXT_INDEX_VERSION]?.keys)
+    }
+
+    @Test
+    fun aTextEncoderThatFailedToLoadOnceIsTriedAgainLater() = runTest {
+        val store = FakeIndexStore().apply {
+            snapshots[TEXT_INDEX_VERSION] = mapOf(seed.id to FloatArray(TextEncoder.TEXT_DIM).also { it[0] = 1f })
+        }
+        var loads = 0
+        val encoder = object : TextEncoder by FakeTextEncoder() {
+            override suspend fun load(): Result<Unit> =
+                if (++loads == 1) Result.failure(IllegalStateException("no memory")) else Result.success(Unit)
+        }
+        val engine = engine(FakeEmbeddingBackend(), FakeIndexStore(), encoder, InMemoryVectorIndex(TextEncoder.TEXT_DIM), store)
+            .apply { textEncoderRetryGap = kotlin.time.Duration.ZERO }
+        engine.initialize()
+        assertTrue(engine.semanticSearch("rock", 1).isEmpty())
+        repeat(2) { assertEquals(seed.id, engine.semanticSearch("rock", 1).single().trackId) }
+        assertEquals(2, loads)
+        engine.release()
+    }
+
+    @Test
+    fun openingSearchWarmsOnceWithoutEncodingOrStartingAudio() = runTest {
+        val store = FakeIndexStore().apply {
+            snapshots[TEXT_INDEX_VERSION] = mapOf(seed.id to FloatArray(TextEncoder.TEXT_DIM).also { it[0] = 1f })
+        }
+        val backend = FakeEmbeddingBackend()
+        val encoder = FakeTextEncoder()
+        val engine = engine(backend, FakeIndexStore(), encoder, InMemoryVectorIndex(TextEncoder.TEXT_DIM), store)
+        engine.warmSearch()
+        assertEquals(EngineState.Uninitialized, engine.state.value)
+        engine.initialize()
+        assertEquals(0, encoder.loads)
+
+        repeat(2) { engine.warmSearch() }
+        assertEquals(1, encoder.loads)
+        assertTrue(encoder.encodedMetadata.isEmpty())
+        assertEquals(seed.id, engine.semanticSearch("guitars", 1).single().trackId)
+        assertEquals(1, encoder.loads)
+        assertEquals(0, backend.loadModelCalls)
+
+        engine.release()
+        engine.warmSearch()
+        assertEquals(1, encoder.loads)
+        assertEquals(EngineState.Uninitialized, engine.state.value)
+    }
+
+    @Test
     fun semanticSearchEncodesTheQueryAgainstTheStoredTextIndex() = runTest {
         val textEncoder = FakeTextEncoder()
         val engine = DefaultSimilarityEngine(
@@ -1221,10 +1395,13 @@ internal class DefaultSimilarityEngineTest {
         val rock = TrackDescriptor(TrackId("rock"), genre = "Rock", artist = "Band")
         val dance = TrackDescriptor(TrackId("dance"), genre = "Dance", artist = "DJ")
         engine.initialize()
+        assertTrue(engine.semanticSearch("guitars", 2).isEmpty())
+        assertEquals(0, textEncoder.loads)
         engine.ensureMetadataVectors(listOf(dance, rock))
 
         val results = engine.semanticSearch("guitars", limit = 2)
 
+        assertEquals(1, textEncoder.loads)
         assertEquals(rock.id, results.first().trackId)
         assertTrue(results.first().score > results.last().score)
     }
@@ -2245,7 +2422,11 @@ internal class DefaultSimilarityEngineTest {
 
     private class FakeTextEncoder : TextEncoder {
         val encodedMetadata = mutableListOf<String>()
-        override suspend fun load(): Result<Unit> = Result.success(Unit)
+        var loads = 0
+        override suspend fun load(): Result<Unit> {
+            loads++
+            return Result.success(Unit)
+        }
 
         override fun encode(metadata: String): FloatArray = FloatArray(TextEncoder.TEXT_DIM).also { vector ->
             encodedMetadata += metadata
@@ -2759,4 +2940,81 @@ internal class DefaultSimilarityEngineTest {
         engine.release()
     }
 
+    /** A head whose 27 scores follow the vector, so that they have a say in the order. */
+    private class ProfileBackend(
+        val fake: FakeEmbeddingBackend,
+        private val works: Boolean = true,
+    ) : EmbeddingBackend by fake {
+        var classified = 0
+        override suspend fun classify(embeddings: List<FloatArray>): Result<List<FloatArray>> {
+            classified += embeddings.size
+            if (!works) return Result.failure(SmartEngineException(EngineError.ModelUnavailable))
+            return Result.success(embeddings.map { v -> FloatArray(27) { (v[(it * 5) % 12] + 1f) / 2f } })
+        }
+    }
+
+    @Test
+    fun `a restart keeps the opening order without classifying the library again`() = runTest {
+        val dim = SmartSnapshot.AUDIO_DIM
+        val tracks = (0 until 72).map { i ->
+            TrackDescriptor(
+                id = TrackId("profile$i"), audioUri = "test://profile$i",
+                title = "Song $i", artist = "Artist $i", genre = if (i % 2 == 0) "Disco" else "Rock",
+            )
+        }
+        val random = kotlin.random.Random(42)
+        val audio = tracks.associateTo(mutableMapOf()) { track ->
+            track.id to FloatArray(dim) { if (it < 12) random.nextFloat() - 0.5f else 0f }
+        }
+        val stores = List(4) { FakeIndexStore() }
+        fun engine(backend: EmbeddingBackend) = DefaultSimilarityEngine(
+            backend = backend,
+            index = InMemoryVectorIndex(dim = dim),
+            store = stores[0],
+            config = SmartEngineConfig(
+                embeddingDim = dim, modelVersion = "profiles", engineB = true,
+                continueAfterExhaustion = true, judgedScoring = true,
+            ),
+            dispatcher = Dispatchers.Default.limitedParallelism(1),
+            textEncoder = FakeTextEncoder(),
+            textIndex = InMemoryVectorIndex(dim = TextEncoder.TEXT_DIM),
+            textStore = stores[1],
+            semTextStore = stores[2],
+            energyStore = stores[3],
+        )
+        val personal = PersonalInputs(PersonalModel.EMPTY, hearts = setOf(tracks.last().id))
+        suspend fun DefaultSimilarityEngine.press(seed: TrackDescriptor): List<TrackId> {
+            forgetWalks()
+            val now = 1_800_000_000_000L
+            val history = listOf(tracks[70], seed).mapIndexed { i, t ->
+                SmartHistoryEvent(t.id, now - (1 - i) * 3_600_000L, 1f, completed = true, skipped = false)
+            }
+            return continueSmartQueue(seed, tracks, 12, history, emptyList(), emptyList(), personal)
+        }
+        val seeds = tracks.take(8)
+        val first = engine(ProfileBackend(FakeEmbeddingBackend(audio)))
+        first.initialize()
+        first.indexLibrary(tracks)
+        assertEquals(tracks.size, first.ensureEnergies())
+        val expected = seeds.map { first.press(it) }
+        first.release()
+
+        val backend = ProfileBackend(FakeEmbeddingBackend(audio))
+        val restarted = engine(backend)
+        restarted.initialize()
+        restarted.synchronizeLibrary(tracks)
+        assertEquals(0, restarted.ensureEnergies(), "every energy came back, so nothing else loads the head")
+        assertEquals(expected, seeds.map { restarted.press(it) })
+        assertEquals(seeds.size * 11, backend.classified, "the opening and the track after it, not the library")
+        restarted.release()
+
+        // Without the scores the order differs for some seed: the assertion above is not empty.
+        val without = engine(ProfileBackend(FakeEmbeddingBackend(audio), works = false))
+        without.initialize()
+        without.synchronizeLibrary(tracks)
+        val plain = seeds.map { without.press(it) }
+        assertTrue(plain != expected)
+        assertEquals(expected.map { it.toSet() }, plain.map { it.toSet() })
+        without.release()
+    }
 }

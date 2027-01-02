@@ -24,6 +24,7 @@ class ArtistAdapterPackedTest {
         val bytes = asset.readBytes()
         val adapter = assertNotNull(ArtistAdapter.parse(bytes))
         val reference = assertNotNull(EagerReference.parse(bytes))
+        val unpacked = adapter.Unpacked()
         val random = Random(20261020)
         repeat(200) { case ->
             val x = FloatArray(adapter.width) { random.nextFloat() - 0.5f }
@@ -33,6 +34,7 @@ class ArtistAdapterPackedTest {
             val expected = assertNotNull(reference.descriptor(x)).map(Float::toRawBits)
             val actual = assertNotNull(adapter.descriptor(x)).map(Float::toRawBits)
             assertEquals(expected, actual, "case $case")
+            assertEquals(expected, assertNotNull(unpacked.descriptor(x)).map(Float::toRawBits), "unpacked, case $case")
         }
     }
 

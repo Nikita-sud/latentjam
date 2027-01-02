@@ -1,0 +1,5 @@
+{
+  "mnv4_audio.onnx": "b85a799c987a6938b9cf75484002e5cf7d945b2e92df638875b9853d238227ce",
+  "text_encoder.onnx": "81386311c03711bc040b429c7cec4438b4a70bfd57c0df9b6f62652d1f36acaa",
+  "universal_semantic_head.onnx": "5dd50b6514a2467fd7bf22bb1942267dadeef04ca2b2f5a1bc87b5cd5a3fe069"
+}

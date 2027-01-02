@@ -1,0 +1,136 @@
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1212,6 +1212,47 @@ mod tests {
+         std::fs::read(dir.join(format!("{name}.onnx"))).expect("shipped model")
+     }
+ 
++    /// An output that leaves with a pooled buffer makes a later run allocate that buffer again: the
++    /// audio model lost one of 8 MiB in every other run.
++    #[test]
++    fn repeated_runs_of_the_shipped_models_allocate_no_more_buffers() {
++        use crate::{Options, Session, TensorView};
++        let wave = vec![0.1f32; 320_000];
++        let (ids, ones, zeros) = ([101i64, 2000, 2001, 102], [1i64; 4], [0i64; 4]);
++        let vectors = vec![0.05f32; 2 * 384];
++        let token_inputs = ["input_ids", "attention_mask", "token_type_ids"];
++        let cases = [
++            (
++                "mnv4_audio",
++                vec![("waveform", TensorView::f32(&[1, 320_000], &wave))],
++            ),
++            (
++                "text_encoder",
++                token_inputs
++                    .iter()
++                    .zip([&ids, &ones, &zeros])
++                    .map(|(n, v)| (*n, TensorView::i64(&[1, 4], v)))
++                    .collect(),
++            ),
++            (
++                "universal_semantic_head",
++                vec![("embedding", TensorView::f32(&[2, 384], &vectors))],
++            ),
++        ];
++        for (name, inputs) in cases {
++            let m = Model::from_bytes(&shipped(name)).unwrap();
++            let mut s = Session::new(&m, Options { threads: 1 });
++            let idle: Vec<usize> = (0..12)
++                .map(|_| {
++                    s.run(&inputs).unwrap();
++                    s.idle_bytes()
++                })
++                .collect();
++            // the smallest buffers still find their places in the first runs
++            assert!(idle[8..].iter().all(|b| *b == idle[7]), "{name}: {idle:?}");
++        }
++    }
++
+     /// (node name, sum-of-squares rounding) of every LayerNormalization.
+     fn layer_norms(m: &Model) -> Vec<(String, Rounding)> {
+         m.nodes
+--- a/src/ops/pool.rs
++++ b/src/ops/pool.rs
+@@ -3,7 +3,7 @@
+ 
+ //! A free list of output buffers, so steady-state runs reuse memory instead of allocating.
+ 
+-use crate::tensor::Data;
++use crate::tensor::{Data, Tensor};
+ 
+ /// Buffers handed back after their last use, by element type.
+ #[derive(Default)]
+@@ -159,6 +159,36 @@ impl Pool {
+         }
+     }
+ 
++    /// An output on its way to the caller, who keeps it. A short one may sit in a buffer of
++    /// megabytes, the smallest that was idle; it goes out in an allocation of its own size then,
++    /// and the buffer stays for the next run, which would have to allocate it again.
++    pub(crate) fn detach(&mut self, t: Tensor) -> Tensor {
++        macro_rules! own {
++            ($v:ident, $kind:ident) => {
++                if $v.capacity() / 2 > $v.len() {
++                    let data = Data::$kind($v.as_slice().to_vec());
++                    self.recycle(Data::$kind($v));
++                    data
++                } else {
++                    Data::$kind($v)
++                }
++            };
++        }
++        let data = match t.data {
++            Data::F32(v) => own!(v, F32),
++            Data::I64(v) => own!(v, I64),
++            Data::I32(v) => own!(v, I32),
++            Data::U8(v) => own!(v, U8),
++            Data::I8(v) => own!(v, I8),
++            Data::Bool(v) => own!(v, Bool),
++            Data::F16(v) => Data::F16(v),
++        };
++        Tensor {
++            shape: t.shape,
++            data,
++        }
++    }
++
+     /// Bytes held by idle buffers.
+     pub(crate) fn idle_bytes(&self) -> usize {
+         self.f32.iter().map(|v| v.capacity() * 4).sum::<usize>()
+@@ -183,6 +213,26 @@ impl Pool {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_short_output_leaves_its_large_buffer_behind() {
++        let mut p = Pool::default();
++        p.recycle(Data::F32(vec![1.0; 4096]));
++        let mut v = p.f32_dirty(3);
++        v.copy_from_slice(&[1.0, 2.0, 3.0]);
++        let out = p.detach(Tensor::from_f32(vec![1, 3], v).unwrap());
++        assert_eq!(out.shape, vec![1, 3]);
++        assert_eq!(out.as_f32().unwrap(), &[1.0, 2.0, 3.0]);
++        let Data::F32(v) = &out.data else { panic!() };
++        assert_eq!(v.capacity(), 3);
++        assert_eq!(p.idle_bytes(), 4096 * 4);
++        // one that fills its buffer goes out as it is
++        let v = p.f32_dirty(4000);
++        let at = v.as_ptr();
++        let out = p.detach(Tensor::from_f32(vec![4000], v).unwrap());
++        assert_eq!(out.as_f32().unwrap().as_ptr(), at);
++        assert_eq!(p.idle_bytes(), 0);
++    }
++
+     #[test]
+     fn a_first_run_miss_frees_the_largest_idle_buffer() {
+         let big = FREE_ON_MISS / 4;
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -392,7 +392,7 @@ impl<'m> Session<'m> {
+         let mut outs = Vec::with_capacity(m.outputs.len());
+         for (v, info) in &m.outputs {
+             let t = match std::mem::replace(&mut self.slots[*v], Slot::Empty) {
+-                Slot::Own(t) => t,
++                Slot::Own(t) => self.pool.detach(t),
+                 Slot::Shared(t) => (*t).clone(),
+                 Slot::Empty => match &m.consts[*v] {
+                     Some(c) => (**c).clone(),

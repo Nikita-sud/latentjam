@@ -265,6 +265,14 @@ internal object AverageLinkageClustering {
             1.0 / norm
         }
         val distances = Distances(n)
+        // The same four independent sums as below. A partially filled triangle is private
+        // until success. On failure the portable pass overwrites it from the beginning.
+        if (n >= 96 && dim in 32..1344) {
+            when (nativeRegionDistances(rows, n, dim, invNorms, distances.values, MapCancellation(isActive))) {
+                0 -> return link(distances, IntArray(n) { 1 }, n, distanceCut, isActive)
+                1 -> throw CancellationException("Region discovery cancelled")
+            }
+        }
         val distValues = distances.values
         val distOffsets = distances.offsets
         val dim4 = dim and -4
@@ -405,3 +413,8 @@ internal object AverageLinkageClustering {
         }
     }
 }
+
+/** Fills the lower triangle in row order. 0 complete, 1 cancelled, other codes request Kotlin fallback. */
+internal expect fun nativeRegionDistances(
+    rows: FloatArray, n: Int, dim: Int, inverseNorms: DoubleArray, output: DoubleArray, cancellation: MapCancellation,
+): Int

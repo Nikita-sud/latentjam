@@ -109,7 +109,7 @@ class IosInferenceLifecycleTest {
 
         provider.audioResult = IosAudioEmbeddingResult(
             status = IosAudioEmbeddingStatus.BACKEND_FAILURE,
-            technicalDetail = "ORT run failed",
+            technicalDetail = "Local inference failed",
         )
         assertIs<EngineError.BackendFailure>(
             assertIs<SmartEngineException>(backend.embed(track).exceptionOrNull()).error,

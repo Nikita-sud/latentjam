@@ -39,7 +39,7 @@ enum AudioWindowError: LocalizedError {
 /// `AVAssetReader`, which hands back the decoded samples at the song's own rate and channel count. Both then go
 /// through the same `convert`, so the resampler, the mono downmix, the padding and the clamp are one piece of code.
 ///
-/// This file has no dependency on the Kotlin framework or ONNX Runtime, so that the two paths can be compared on a Mac.
+/// This file has no dependency on the Kotlin framework or lj-infer, so that the two paths can be compared on a Mac.
 enum IosAudioWindowDecoder {
     static let musicLibraryScheme = "ipod-library"
 
@@ -64,7 +64,8 @@ enum IosAudioWindowDecoder {
 
     static func decodeWindow(url: URL, startMs: Int64) throws -> DecodedWindow? {
         if url.scheme == musicLibraryScheme { return try decodeAssetWindow(url: url, startMs: startMs) }
-        return try decodeFileWindow(url: url, startMs: startMs)
+        // A library pass decodes thousands of files on one thread: each lets go of its own objects.
+        return try autoreleasepool { try decodeFileWindow(url: url, startMs: startMs) }
     }
 
     static func decodeFileWindow(url: URL, startMs: Int64) throws -> DecodedWindow? {

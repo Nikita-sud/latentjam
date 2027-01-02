@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Compare ORT AARs through Android JNI without installing/replacing the app."""
+"""Compare two APKs on identical inputs through Android JNI without installing/replacing the app."""
 import argparse
 import hashlib
 import json
@@ -8,7 +8,6 @@ import math
 import os
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import sys
 import zipfile
@@ -52,17 +51,28 @@ def compare_tensors(baseline, candidate):
             "rms_error": float(np.sqrt(np.mean(delta ** 2))) if delta.size else 0.0}
 
 
+def extract(apk, native, abi, models):
+    """Require the same model bytes for both runs before transferring anything to the device."""
+    with zipfile.ZipFile(apk) as z:
+        if len(z.namelist()) != len(set(z.namelist())):
+            raise ValueError(f"Duplicate APK members in {apk}")
+        packaged = {n[len("assets/ml/"):]: hashlib.sha256(z.read(n)).hexdigest()
+                    for n in z.namelist() if n.startswith("assets/ml/") and n.endswith(".onnx")}
+        if packaged != models:
+            raise ValueError(f"APK does not contain the current model set: {apk}")
+        native.write_bytes(z.read(f"lib/{abi}/liblj_infer.so"))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--baseline", type=Path, required=True)
     p.add_argument("--candidate", type=Path, required=True)
-    p.add_argument("--custom-ops", type=Path, required=True)
     p.add_argument("--sdk", type=Path, required=True)
     p.add_argument("--serial", required=True)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--xnnpack", action="store_true")
+    p.add_argument("--parallel", action="store_true", help="Use the persistent audio worker in both runs")
     p.add_argument("--require-bitwise", action="store_true",
-                   help="Fail if any candidate output differs bitwise, including XNNPACK if requested")
+                   help="Fail if any candidate output differs bitwise")
     p.add_argument("--audio", type=Path, action="append", default=[],
                    help="Repeat for local audio excerpts passed to prepare_parity_fixtures.py")
     p.add_argument("--listener-vectors", type=Path,
@@ -73,84 +83,75 @@ def main():
     sdk = args.sdk.resolve()
     adb = [sdk / "platform-tools/adb", "-s", args.serial]
     abi = run([*adb, "shell", "getprop", "ro.product.cpu.abi"], capture_output=True).stdout.strip()
-    if abi != "arm64-v8a":
-        raise SystemExit("This probe uses ARM64 custom ops; test other ABIs separately.")
+    if abi not in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+        raise SystemExit(f"Unknown Android ABI {abi}")
     # A fresh destination prevents reruns from using stale native libraries or output files.
     identity = hashlib.sha256((digest(args.baseline) + digest(args.candidate)).encode()).hexdigest()[:12]
-    remote = "/data/local/tmp/latentjam-ort-" + identity + "-" + uuid.uuid4().hex[:8]
+    remote = "/data/local/tmp/latentjam-infer-" + identity + "-" + uuid.uuid4().hex[:8]
     prepare = [sys.executable, ROOT / "tools/runtime/prepare_parity_fixtures.py",
-               "--output", out, "--stock-aar", args.baseline.resolve()]
+               "--output", out]
     for audio in args.audio:
         prepare.extend(["--audio", audio.resolve()])
     if args.listener_vectors:
         prepare.extend(["--listener-vectors", args.listener_vectors.resolve()])
     run(prepare)
-    shutil.copy2(args.custom_ops, out / "device/libljq4.so")
-    run([*adb, "push", out / "device", remote], stdout=subprocess.DEVNULL)
+    device = out / "device"
     java = Path(os.environ["JAVA_HOME"]) / "bin"
-    report = {"device": args.serial, "abi": abi, "remote_directory": remote, "custom_ops_sha256": digest(args.custom_ops),
-              "models": {f.name: digest(f) for f in (out / "device/models").glob("*.onnx")},
+    report = {"device": args.serial, "abi": abi, "parallel": args.parallel,
+              "models": {f.name: digest(f) for f in (device / "models").glob("*.onnx")},
               "fixtures": json.loads((out / "probe-cases.json").read_text()),
               "require_bitwise": args.require_bitwise, "runs": {}}
-    jobs = [("baseline", args.baseline, "cpu"), ("candidate", args.candidate, "cpu")]
-    if args.xnnpack:
-        jobs.append(("candidate-xnnpack", args.candidate, "xnnpack"))
-    for name, aar, provider in jobs:
-        folder = out / name
-        folder.mkdir(exist_ok=True)
-        native = folder / "native"
-        native.mkdir(exist_ok=True)
-        classes = folder / "classes.jar"
-        with zipfile.ZipFile(aar) as z:
-            classes.write_bytes(z.read("classes.jar"))
-            for entry in z.namelist():
-                if entry.startswith("jni/arm64-v8a/") and entry.endswith(".so"):
-                    (native / Path(entry).name).write_bytes(z.read(entry))
-        run([java / "javac", "-cp", classes, "-d", folder, ROOT / "tools/runtime/OrtParity.java"])
-        probe = folder / "probe.jar"
-        run([sdk / "build-tools/36.0.0/d8", "--min-api", "24", "--lib",
-             sdk / "platforms/android-36/android.jar", "--output", probe,
-             classes, *sorted(folder.glob("*.class"))])
-        run([*adb, "push", folder, remote + "/" + name], stdout=subprocess.DEVNULL)
-        native_remote = remote + "/" + name + "/native"
-        command = ["env", "CLASSPATH=" + remote + "/" + name + "/probe.jar",
-                   "LD_LIBRARY_PATH=" + native_remote, "app_process",
-                   "-Djava.library.path=" + native_remote, "/system/bin", "OrtParity",
-                   remote, remote + "/results-" + name, provider]
-        with (folder / "probe.log").open("w") as log:
-            process = subprocess.run([*map(str, adb), "shell", shlex.join(command)],
-                                     text=True, stdout=log, stderr=subprocess.STDOUT, timeout=900)
-        record = {"aar_sha256": digest(aar), "provider": provider, "exit_code": process.returncode}
-        report["runs"][name] = record
-        if process.returncode:
-            (out / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
-            if name == "baseline":
-                raise SystemExit("Baseline failed: " + str(folder / "probe.log"))
-            continue
-        run([*adb, "pull", remote + "/results-" + name, folder / "outputs"], stdout=subprocess.DEVNULL)
+    jobs = [("baseline", args.baseline), ("candidate", args.candidate)]
+    for name, apk in jobs:
+        native = device / (name + ".so")
+        extract(apk, native, abi, report["models"])
+        report["runs"][name] = {"apk_sha256": digest(apk), "native_sha256": digest(native)}
+    classes = out / "classes"
+    run([java / "javac", "--release", "8", "-d", classes, ROOT / "tools/runtime/InferenceNative.java"])
+    run([sdk / "build-tools/36.0.0/d8", "--min-api", "24", "--lib", sdk / "platforms/android-36/android.jar",
+         "--output", device / "probe.jar", *sorted(classes.rglob("*.class"))])
+    try:
+        run([*adb, "push", device, remote], stdout=subprocess.DEVNULL)
+        run([*adb, "shell", "chmod", "444", remote + "/probe.jar"])
+        for name, _ in jobs:
+            folder = out / name
+            folder.mkdir()
+            command = ["env", "CLASSPATH=" + remote + "/probe.jar", "app_process", "/system/bin",
+                       "io.github.nikitasud.latentjam.smart.InferenceNative", remote,
+                       remote + "/results-" + name, remote + "/" + name + ".so",
+                       "parallel" if args.parallel else "serial"]
+            with (folder / "probe.log").open("w") as log:
+                process = subprocess.run([*map(str, adb), "shell", shlex.join(command)],
+                                         text=True, stdout=log, stderr=subprocess.STDOUT, timeout=900)
+            report["runs"][name]["exit_code"] = process.returncode
+            if process.returncode:
+                (out / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+                raise SystemExit(f"{name} failed: {folder / 'probe.log'}")
+            run([*adb, "pull", remote + "/results-" + name, folder / "outputs"], stdout=subprocess.DEVNULL)
+    finally:
+        # Only our disposable, internally generated path on the selected device.
+        run([*adb, "shell", "rm", "-rf", remote])
     baseline = out / "baseline/outputs"
     expected = {f.name for f in baseline.glob("*.f32")}
-    if not expected:
-        raise SystemExit("No output tensors")
+    if expected != {case["id"] + ".f32" for case in report["fixtures"]["cases"]}:
+        raise SystemExit("Baseline output set differs from the requested fixtures")
     errors = []
-    for name, _, _ in jobs[1:]:
-        if report["runs"][name]["exit_code"]:
-            continue
-        folder = out / name / "outputs"
-        actual = {f.name for f in folder.glob("*.f32")}
-        if actual != expected:
-            errors.append(f"Output tensor set changed: {name}; missing={sorted(expected-actual)}; extra={sorted(actual-expected)}")
-        comparisons = {}
-        for file in sorted(expected & actual):
-            try:
-                comparison = compare_tensors(baseline / file, folder / file)
-                comparisons[file] = comparison
-                if args.require_bitwise and not comparison["bitwise_equal"]:
-                    errors.append(f"Bitwise mismatch: {name}/{file}")
-            except (OSError, ValueError) as failure:
-                comparisons[file] = {"validation_error": str(failure)}
-                errors.append(f"Invalid tensor: {name}/{file}: {failure}")
-        report["runs"][name]["outputs"] = comparisons
+    name = "candidate"
+    folder = out / name / "outputs"
+    actual = {f.name for f in folder.glob("*.f32")}
+    if actual != expected:
+        errors.append(f"Output tensor set changed: {name}; missing={sorted(expected-actual)}; extra={sorted(actual-expected)}")
+    comparisons = {}
+    for file in sorted(expected & actual):
+        try:
+            comparison = compare_tensors(baseline / file, folder / file)
+            comparisons[file] = comparison
+            if args.require_bitwise and not comparison["bitwise_equal"]:
+                errors.append(f"Bitwise mismatch: {name}/{file}")
+        except (OSError, ValueError) as failure:
+            comparisons[file] = {"validation_error": str(failure)}
+            errors.append(f"Invalid tensor: {name}/{file}: {failure}")
+    report["runs"][name]["outputs"] = comparisons
     report["validation_errors"] = errors
     report["passed"] = not errors and not any(r["exit_code"] for r in report["runs"].values())
     # Numerical equivalence is evidence, not automatic approval of a runtime upgrade.

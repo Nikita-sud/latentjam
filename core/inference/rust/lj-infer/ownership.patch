@@ -1,0 +1,190 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -4,9 +4,9 @@
+ [package]
+ name = "lj-infer"
+ description = "LatentJam desktop: a small ONNX interpreter for the app's own models, std only"
+-version.workspace = true
+-edition.workspace = true
+-license.workspace = true
+-publish.workspace = true
++version = "0.1.0-alpha.2"
++edition = "2021"
++license = "Apache-2.0"
++publish = false
+ 
+ [dependencies]
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -9,8 +9,8 @@
+ //! use lj_infer::{Model, Options, Session, TensorView};
+ //! let model = Model::load("universal_semantic_head.onnx")?;
+ //! let mut session = Session::new(&model, Options::default());
+-//! let x = vec![0.0f32; 960];
+-//! let out = session.run(&[("embedding", TensorView::f32(&[1, 960], &x))])?;
++//! let x = vec![0.0f32; 384];
++//! let out = session.run(&[("embedding", TensorView::f32(&[1, 384], &x))])?;
+ //! println!("{:?}", out[0].1.as_f32());
+ //! # Ok::<(), lj_infer::Error>(())
+ //! ```
+@@ -38,5 +38,5 @@
+ pub use error::{Error, Result};
+ pub use model::{Dim, Model, ValueInfo};
+ pub use ops::simd::{features, Features};
+-pub use session::{NodeEvent, Options, Outputs, Session};
++pub use session::{NodeEvent, Options, Outputs, OwnedSession, Session};
+ pub use tensor::{f16_to_f32, DType, Data, Tensor, TensorView, ViewData};
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1206,7 +1206,8 @@
+         let dir = std::env::var_os("LJ_INFER_MODELS")
+             .map(std::path::PathBuf::from)
+             .unwrap_or_else(|| {
+-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../androidApp/src/main/assets/ml")
++                Path::new(env!("CARGO_MANIFEST_DIR"))
++                    .join("../../../../androidApp/src/main/assets/ml")
+             });
+         std::fs::read(dir.join(format!("{name}.onnx"))).expect("shipped model")
+     }
+--- a/src/ops/chain.rs
++++ b/src/ops/chain.rs
+@@ -989,7 +989,7 @@
+             .map(std::path::PathBuf::from)
+             .unwrap_or_else(|| {
+                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+-                    .join("../../../androidApp/src/main/assets/ml")
++                    .join("../../../../androidApp/src/main/assets/ml")
+             });
+         Model::load_with(dir.join(format!("{name}.onnx")), c).expect("shipped model")
+     }
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -572,3 +572,58 @@
+         data,
+     }
+ }
++
++/// One mobile analysis stream. Only owned state survives between calls.
++/// The graph is borrowed for the duration of run(), without a self-reference.
++pub struct OwnedSession {
++    model: Model,
++    workers: Option<Workers>,
++    pool: Pool,
++    slots: Vec<Slot>,
++    cache: Vec<ShapeCacheEntry>,
++}
++
++impl OwnedSession {
++    pub fn new(model: Model, options: Options) -> Self {
++        Self {
++            model,
++            workers: Some(Workers::new(options.threads)),
++            pool: Pool::default(),
++            slots: Vec::new(),
++            cache: Vec::new(),
++        }
++    }
++
++    pub fn run(&mut self, inputs: &[(&str, TensorView)]) -> Result<Outputs> {
++        self.run_with_pacing(inputs, false)
++    }
++
++    /// A caller-only run leaves the helper parked. The next call can use it again.
++    pub fn run_with_pacing(
++        &mut self,
++        inputs: &[(&str, TensorView)],
++        caller_only: bool,
++    ) -> Result<Outputs> {
++        use std::mem::take;
++        // The caller serializes runs, and the same pool parks between
++        // windows. A panic drops and joins the worker before it escapes.
++        let mut workers = self.workers.take().expect("session poisoned by panic");
++        workers.set_caller_only(caller_only);
++        let mut session = Session {
++            model: &self.model,
++            opts: Options {
++                threads: workers.threads(),
++            },
++            pool: take(&mut self.pool),
++            slots: take(&mut self.slots),
++            cache: take(&mut self.cache),
++            workers,
++        };
++        let result = session.run(inputs);
++        self.workers = Some(session.workers);
++        self.pool = session.pool;
++        self.slots = session.slots;
++        self.cache = session.cache;
++        result
++    }
++}
+--- a/src/workers.rs
++++ b/src/workers.rs
+@@ -73,6 +73,7 @@
+ /// Up to `threads - 1` helper threads; the calling thread is the last one.
+ pub(crate) struct Workers {
+     threads: usize,
++    caller_only: bool,
+     shared: Arc<Shared>,
+     handles: Vec<JoinHandle<()>>,
+ }
+@@ -147,6 +148,7 @@
+     pub(crate) fn new(threads: usize) -> Workers {
+         Workers {
+             threads: threads.clamp(1, MAX_HELPERS + 1),
++            caller_only: false,
+             shared: Arc::new(Shared {
+                 gate: Apart::default(),
+                 next: Apart::default(),
+@@ -161,15 +163,24 @@
+         }
+     }
+ 
++    /// Between runs a mobile session may park its helpers without releasing its work buffers.
++    pub(crate) fn set_caller_only(&mut self, caller_only: bool) {
++        self.caller_only = caller_only;
++    }
++
+     /// The number of threads a call may use, the caller included.
+     pub(crate) fn threads(&self) -> usize {
+-        self.threads
++        if self.caller_only {
++            1
++        } else {
++            self.threads
++        }
+     }
+ 
+     /// Runs `f(0) .. f(tasks - 1)` on up to `threads` threads (never more than the session's) and
+     /// returns when all are done.
+     pub(crate) fn run(&mut self, threads: usize, tasks: usize, f: &(dyn Fn(usize) + Sync)) {
+-        let helpers = threads.min(self.threads).min(tasks).saturating_sub(1);
++        let helpers = threads.min(self.threads()).min(tasks).saturating_sub(1);
+         while self.handles.len() < helpers {
+             let s = Arc::clone(&self.shared);
+             match std::thread::Builder::new()
+@@ -275,6 +286,24 @@
+     use super::*;
+ 
+     #[test]
++    fn caller_only_parks_helpers_until_the_next_parallel_run() {
++        let mut w = Workers::new(2);
++        let caller = std::thread::current().id();
++        w.set_caller_only(true);
++        w.run(2, 8, &|_| assert_eq!(std::thread::current().id(), caller));
++        assert!(w.handles.is_empty());
++        w.set_caller_only(false);
++        w.run(2, 8, &|_| {});
++        let helpers = w.handles.len();
++        w.set_caller_only(true);
++        assert_eq!(w.threads(), 1);
++        w.run(2, 64, &|_| assert_eq!(std::thread::current().id(), caller));
++        assert_eq!(w.handles.len(), helpers);
++        w.set_caller_only(false);
++        assert_eq!(w.threads(), 2);
++    }
++
++    #[test]
+     fn every_task_runs_once_at_any_thread_count() {
+         for threads in [1, 2, 3, 8] {
+             let mut w = Workers::new(threads);

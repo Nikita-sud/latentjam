@@ -1,0 +1,25 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-infer-mobile"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+resolver = "2"
+
+[lib]
+name = "lj_infer_mobile"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+lj-infer = { path = "lj-infer" }
+
+[profile.release]
+codegen-units = 1
+opt-level = 3
+lto = "fat"
+panic = "unwind"
