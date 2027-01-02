@@ -2,3 +2,5 @@
 -keep class io.github.nikitasud.latentjam.playback.NativeLoudnessJni { native <methods>; }
 -keep class io.github.nikitasud.latentjam.playback.NativeAlacJni { native <methods>; }
 -keep class io.github.nikitasud.latentjam.playback.NativeAacJni { native <methods>; }
+-keep class io.github.nikitasud.latentjam.smart.DesktopAnalysis { native <methods>; }
+-keep class io.github.nikitasud.latentjam.smart.DecodeCancellation { boolean cancelled(); }

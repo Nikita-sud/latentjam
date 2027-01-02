@@ -18,6 +18,8 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(lj_equalizer PRIVATE m)
 endif()
 if(ANDROID)
+    include(desktop_codecs.cmake)
+    target_sources(lj_equalizer PRIVATE lj_desktop_jni.cpp)
     target_sources(lj_equalizer PRIVATE lj_equalizer_jni.cpp lj_loudness_jni.cpp lj_alac_jni.cpp ${LJ_ALAC_SOURCES}
         lj_aac_jni.cpp ${LJ_AAC_SOURCES})
     # Keep stripped build IDs independent of the absolute checkout/build directories.

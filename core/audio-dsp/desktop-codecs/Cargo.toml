@@ -1,0 +1,38 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "lj-desktop-codecs"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[workspace]
+resolver = "2"
+default-members = ["."]
+
+[workspace.package]
+version = "0.1.0-alpha.2"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+lj-core = { path = "vendor/lj-core" }
+lj-mp4 = { path = "vendor/lj-mp4" }
+lj-codec-mp3 = { path = "vendor/lj-codec-mp3" }
+lj-codec-aac = { path = "vendor/lj-codec-aac" }
+lj-codecs = { path = "vendor/lj-codecs" }
+lj-codec-alac = { path = "vendor/lj-codec-alac" }
+lj-codec-vorbis = { path = "vendor/lj-codec-vorbis" }
+lj-codec-opus = { path = "vendor/lj-codec-opus" }
+
+[profile.release]
+codegen-units = 1
+opt-level = 3
+lto = "fat"
+panic = "unwind"

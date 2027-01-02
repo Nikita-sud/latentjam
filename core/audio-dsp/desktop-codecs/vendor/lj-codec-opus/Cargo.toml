@@ -1,0 +1,19 @@
+# Copyright (c) 2026 LatentJam Project
+# SPDX-License-Identifier: Apache-2.0
+# Android subset: omit the desktop test harness.
+
+[package]
+name = "lj-codec-opus"
+description = "LatentJam desktop: Opus decoder ported from the libopus reference decoder, with Ogg Opus reading"
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0 AND BSD-3-Clause"
+publish.workspace = true
+
+[dependencies]
+lj-core = { path = "../lj-core" }
+lj-codecs = { path = "../lj-codecs" }
+
+[lib]
+test = false
+doctest = false
