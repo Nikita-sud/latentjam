@@ -123,9 +123,10 @@ class PageTest(unittest.TestCase):
                 if code not in build.MORE_LETTERS:
                     self.assertLessEqual(used - latin - symbols, {0x201A, 0x201E, 0x152, 0x153, 0x202F})
 
-    def test_says_alpha_and_beta_only_while_true(self):
+    def test_says_what_is_true_of_the_released_versions(self):
         self.assertIn("alpha", self.data["desktop"]["version"])
-        self.assertTrue(self.data["phone"]["version"].startswith("0."), "The page still calls the phone app a beta")
+        self.assertFalse(self.data["phone"]["version"].startswith("0."),
+                         "The page says that 1.0.0 is out: run tools/site_releases.py once it is")
 
 
 if __name__ == "__main__":
