@@ -69,7 +69,7 @@ downgrade the Android toolchain without identifying the differing artifact.
 
 ## UI optimization: before/after on the same phone
 
-The three focused `AppBenchmarks` methods use existing AndroidX Macrobenchmark
+The three default `AppBenchmarks` methods use existing AndroidX Macrobenchmark
 and UIAutomator, without a runtime dependency in the app:
 
 - `scrollTracks`: eight bounded swipes down and eight up through the actual library,
@@ -80,6 +80,13 @@ and UIAutomator, without a runtime dependency in the app:
 - `openClosePlayer`: five player open/Back transitions after pausing the selected
   track outside the measurement. Search, playback decoding and normalization
   are not mixed into this scenario.
+
+For paging alone, pass `--scenarios swipeLibraryPages`. Use a left-to-right
+layout with Albums immediately after Tracks and a header that exposes selected
+tabs (for example Neighbours). The test makes four round trips, alternating
+between the content and the header. It checks the selected tab and whether
+track rows are accessible after each swipe. This scenario leaves sorting and
+playback untouched.
 
 Build the benchmark target and harness without `latentjam.profileGeneration`.
 The target needs only measurement tags on the track list, published sort order,

@@ -150,6 +150,48 @@ class AppBenchmarks {
         },
     ) { scrollTrackList() }
 
+    /** LTR fixture, with Albums immediately after Tracks. Includes the first and repeat visits. */
+    @Test fun swipeLibraryPages() = benchmark.measureRepeated(
+        packageName = PACKAGE,
+        metrics = listOf(FrameTimingMetric()),
+        compilationMode = compilation,
+        iterations = uiIterations,
+        setupBlock = {
+            killProcess(); pressHome(); startActivityAndWait(); firstList()
+            device.waitForIdle(WAIT_MS)
+        },
+    ) {
+        val header = checkNotNull(device.findObject(By.res("latentjam_browse_header"))).visibleBounds
+        val list = By.res("latentjam_track_list")
+        val row = By.res("latentjam_track_row")
+        val left = device.displayWidth * 155 / 1080
+        val right = device.displayWidth * 898 / 1080
+        val rows = checkNotNull(device.findObject(list)).visibleBounds
+        val contentY = rows.top + rows.height() / 6
+
+        fun swipe(from: Int, to: Int, y: Int, target: String) {
+            check(device.currentPackageName == PACKAGE)
+            // Match the duration and distance of the physical-device frame capture.
+            device.executeShellCommand("input swipe $from $y $to $y 310")
+            SystemClock.sleep(480)
+            val tab = By.res("latentjam_page_$target").selected(true)
+            check(device.wait(Until.hasObject(tab), 3_000)) {
+                val current = device.findObject(By.res(Pattern.compile("latentjam_page_.*")).selected(true))
+                "Expected $target at y=$y, found ${current?.resourceName}. Check page order, direction and header style."
+            }
+            // A retained Tracks page must not expose its rows to accessibility behind Albums.
+            val visibility = if (target == "tracks") Until.hasObject(row) else Until.gone(row)
+            check(device.wait(visibility, 3_000)) { "Incorrect track row visibility on $target" }
+            device.waitForIdle(WAIT_MS)
+            check(device.hasObject(tab)) { "Selection changed after settling on $target" }
+        }
+        repeat(4) { pass ->
+            val y = if (pass % 2 == 0) contentY else header.centerY()
+            swipe(right, left, y, "albums")
+            swipe(left, right, y, "tracks")
+        }
+    }
+
     /** Waits for the order actually displayed, not just the selected sort-menu label. */
     @Test fun changeTrackSort() = benchmark.measureRepeated(
         packageName = PACKAGE,

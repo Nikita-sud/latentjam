@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 PACKAGE = "io.github.nikitasud.latentjam.kmp.benchmark"
 TEST_PACKAGE = "io.github.nikitasud.latentjam.benchmark"
-SCENARIOS = ("scrollTracks", "changeTrackSort", "openClosePlayer", "coldStartAndFirstList")
+SCENARIOS = ("scrollTracks", "changeTrackSort", "openClosePlayer", "coldStartAndFirstList", "swipeLibraryPages")
 ROOT = Path(__file__).resolve().parents[2]
 
 
