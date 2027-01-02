@@ -85,11 +85,16 @@ public data class ListenEvent(
         private const val V4_FIELDS = 12
         private const val V5_FIELDS = 14
 
-        private fun isLaterVersion(version: String, than: Int): Boolean =
-            version.startsWith('v') && (version.drop(1).toIntOrNull() ?: 0) > than
+        private fun isLaterVersion(version: String, than: Int): Boolean {
+            if (!version.startsWith('v')) return false
+            return if (version.length == 2) (version[1].digitToIntOrNull() ?: 0) > than
+            else (version.drop(1).toIntOrNull() ?: 0) > than
+        }
 
         /** Whether [line] is of a format later than v6: one [parse] reads may hold fields this build does not know. */
-        internal fun isLaterFormat(line: String): Boolean = isLaterVersion(line.substringBefore('|'), than = 6)
+        internal fun isLaterFormat(line: String): Boolean =
+            if (line.length >= 3 && line[0] == 'v' && line[2] == '|') (line[1].digitToIntOrNull() ?: 0) > 6
+            else isLaterVersion(line.substringBefore('|'), than = 6)
 
         /**
          * [line], of any format from v2 on, given to the track [id]: its second field is the track in all of them,
@@ -109,15 +114,14 @@ public data class ListenEvent(
          * counts here; the line itself is what a rewrite of the log puts back ([DefaultListeningHistory]).
          * A [leftAtMs] that is missing or makes no sense is unknown: it costs the place, not the listen.
          */
-        public fun parse(line: String): ListenEvent? {
-            val raw = line.split("|")
-            val hasV5Prefix = isLaterVersion(raw[0], than = 5) && raw.size >= V5_FIELDS
-            val parts = if (hasV5Prefix) {
-                listOf(FORMAT_V5) + raw.subList(1, V5_FIELDS)
-            } else {
-                raw
-            }
-            val version = parts[0]
+        public fun parse(line: String): ListenEvent? = parseShared(line, null)
+
+        /** On restore, share IDs as each event is constructed, avoiding a second ListenEvent per repeated ID. */
+        internal fun parseShared(line: String, ids: MutableMap<String, TrackId>?): ListenEvent? {
+            // The last field of a newer record may be followed by any number of opaque fields.
+            val parts = line.split('|', limit = V5_FIELDS + 2)
+            val hasV5Prefix = isLaterVersion(parts[0], than = 5) && parts.size >= V5_FIELDS
+            val version = if (hasV5Prefix) FORMAT_V5 else parts[0]
             val expectedFields = when (version) {
                 FORMAT_V1, FORMAT_V2 -> 8
                 FORMAT_V3 -> 9
@@ -125,20 +129,26 @@ public data class ListenEvent(
                 FORMAT_V5 -> V5_FIELDS
                 else -> return null
             }
-            if (parts.size != expectedFields) return null
+            if (!hasV5Prefix && parts.size != expectedFields) return null
             val id = when (version) {
                 FORMAT_V1 -> parts[1]
                 else -> parts[1].decodeHex() ?: return null
             }
             val mode = parts[7].takeIf(String::isNotEmpty)?.let { value ->
-                if (parts[0] != FORMAT_V1) value.decodeHex() ?: return null else value
+                if (version == FORMAT_V1) value else when (value) {
+                    // Avoid retaining an identical string for every listen in a long log.
+                    "534d415254" -> "SMART"
+                    "4f4646" -> "OFF"
+                    "4f4e" -> "ON"
+                    else -> value.decodeHex() ?: return null
+                }
             }
             val startedAtMs = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
             val playedMs = parts[3].toLongOrNull()?.takeIf { it >= 0 } ?: return null
             val durationMs = parts[4].takeIf { it.isNotEmpty() }?.let {
                 it.toLongOrNull()?.takeIf { duration -> duration >= 0 } ?: return null
             }
-            if (parts[5] !in setOf("0", "1") || parts[6] !in setOf("0", "1")) return null
+            if ((parts[5] != "0" && parts[5] != "1") || (parts[6] != "0" && parts[6] != "1")) return null
             val listenedMs = parts.getOrNull(8)?.takeIf(String::isNotEmpty)?.let {
                 it.toLongOrNull()?.takeIf { duration -> duration >= 0 } ?: return null
             }
@@ -162,7 +172,7 @@ public data class ListenEvent(
                 },
             )
             return ListenEvent(
-                trackId = TrackId(id),
+                trackId = ids?.getOrPut(id) { TrackId(id) } ?: TrackId(id),
                 startedAtMs = startedAtMs,
                 playedMs = playedMs,
                 trackDurationMs = durationMs,
@@ -172,7 +182,7 @@ public data class ListenEvent(
                 listenedMs = listenedMs,
                 origin = origin,
                 leftAtMs = if (!hasV5Prefix) null else {
-                    raw.getOrNull(V5_FIELDS)?.toLongOrNull()?.takeIf { it in 0 until playedMs }
+                    parts.getOrNull(V5_FIELDS)?.toLongOrNull()?.takeIf { it in 0 until playedMs }
                 },
             )
         }
@@ -185,7 +195,14 @@ public data class ListenEvent(
             if (length % 2 != 0) return null
             return runCatching {
                 ByteArray(length / 2) { index ->
-                    substring(index * 2, index * 2 + 2).toInt(16).toByte()
+                    val hi = this[index * 2]
+                    val lo = this[index * 2 + 1].digitToIntOrNull(16) ?: return null
+                    // Match the old two-character toInt(16) parser even for a signed byte.
+                    when (hi) {
+                        '+' -> lo
+                        '-' -> -lo
+                        else -> ((hi.digitToIntOrNull(16) ?: return null) shl 4) or lo
+                    }.toByte()
                 }.decodeToString(throwOnInvalidSequence = true)
             }.getOrNull()
         }

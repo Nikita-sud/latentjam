@@ -817,6 +817,33 @@ internal class ListeningHistoryTest {
     }
 
     @Test
+    fun sharingIdsOnLoadPreservesEveryFieldIncludingFutureSuffixes() = runTest {
+        val events = listOf("ON", "OFF", "SMART", "режим|未知", null).mapIndexed { n, mode ->
+            event("папка/曲|a", startedAt = 1_000L * n).copy(shuffleMode = mode)
+        }
+        val later = laterLine(events.last(), "one|two||three").replaceFirst("v7|", "v10|")
+        val lines = events.map { it.serialize() } + later
+        val store = FakeStore(lines)
+        val history = DefaultListeningHistory(store)
+        val restored = history.allEvents()
+        assertEquals(events + assertNotNull(ListenEvent.parse(later)), restored)
+        for (listen in restored) assertSame(restored.first().trackId.value, listen.trackId.value)
+        history.replace(restored)
+        assertEquals(lines, store.lines)
+    }
+
+    @Test
+    fun byteDecodingRejectsInvalidUtf8AndRetainsHexCaseCompatibility() {
+        val encoded = "v2|d0a1|1|2|3|0|1|534d415254"
+        val expected = ListenEvent(TrackId("С"), 1, 2, 3, completed = false, skipped = true, shuffleMode = "SMART")
+        assertEquals(expected, ListenEvent.parse(encoded))
+        assertEquals(expected, ListenEvent.parse(encoded.replace("d0a1", "D0A1").replace("534d", "534D")))
+        for (bad in listOf("D", "ff", "c0af", "d0", "d0!0", "!!", "00zz")) {
+            assertNull(ListenEvent.parse(encoded.replace("d0a1", bad)), bad)
+        }
+    }
+
+    @Test
     fun aRewriteKeepsTheLinesThisBuildCannotReadUntilTheLogIsCleared() = runTest {
         val a = event("a", startedAt = 100)
         val b = event("b", startedAt = 200)

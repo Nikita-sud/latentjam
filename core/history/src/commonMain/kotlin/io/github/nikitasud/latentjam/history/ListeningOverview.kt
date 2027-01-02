@@ -15,6 +15,9 @@ public data class LocalTimePoint(
 /** Converts an epoch instant into the device's local calendar day and hour. */
 public expect fun localTimePoint(epochMs: Long): LocalTimePoint
 
+/** The name of the time zone [localTimePoint] goes by. */
+public expect fun localZoneId(): String
+
 /** One track's listening weight inside an overview period. */
 public data class TrackListening(
     public val trackId: TrackId,

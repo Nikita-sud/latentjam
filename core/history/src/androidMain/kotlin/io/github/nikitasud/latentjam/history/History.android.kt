@@ -253,13 +253,19 @@ public actual fun epochMillis(): Long = System.currentTimeMillis()
 
 @Volatile private var cachedZoneAtNs = 0L
 
-public actual fun localTimePoint(epochMs: Long): LocalTimePoint {
+private fun localZone(): java.util.TimeZone {
     val nowNs = System.nanoTime()
-    val zone = cachedZone?.takeIf { nowNs - cachedZoneAtNs < 1_000_000_000L }
+    return cachedZone?.takeIf { nowNs - cachedZoneAtNs < 1_000_000_000L }
         ?: java.util.TimeZone.getDefault().also {
             cachedZone = it
             cachedZoneAtNs = nowNs
         }
+}
+
+public actual fun localZoneId(): String = localZone().id
+
+public actual fun localTimePoint(epochMs: Long): LocalTimePoint {
+    val zone = localZone()
     // ZONE_OFFSET + DST_OFFSET at this instant, as Calendar computed it.
     val local = epochMs + zone.getOffset(epochMs)
     return LocalTimePoint(

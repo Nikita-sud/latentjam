@@ -369,13 +369,18 @@ private class LocalZone(val zone: NSTimeZone, val readAt: TimeSource.Monotonic.V
  */
 @Volatile private var cachedLocalZone: LocalZone? = null
 
+private fun localZone(): NSTimeZone =
+    (cachedLocalZone?.takeIf { it.readAt.elapsedNow() < 1.seconds }
+        ?: LocalZone(NSTimeZone.localTimeZone, TimeSource.Monotonic.markNow()).also { cachedLocalZone = it }).zone
+
+public actual fun localZoneId(): String = localZone().name
+
 public actual fun localTimePoint(epochMs: Long): LocalTimePoint {
-    val zone = cachedLocalZone?.takeIf { it.readAt.elapsedNow() < 1.seconds }
-        ?: LocalZone(NSTimeZone.localTimeZone, TimeSource.Monotonic.markNow()).also { cachedLocalZone = it }
+    val zone = localZone()
     val date = NSDate(timeIntervalSinceReferenceDate = epochMs / 1000.0 - NSTimeIntervalSince1970)
     // The zone's offset at this instant, DST included, as the calendar applied it; the day and the
     // hour then follow arithmetically, exactly as the calendar's components did.
-    val local = epochMs + zone.zone.secondsFromGMTForDate(date) * 1000L
+    val local = epochMs + zone.secondsFromGMTForDate(date) * 1000L
     return LocalTimePoint(
         epochDay = local.floorDiv(86_400_000L),
         hourOfDay = (local.mod(86_400_000L) / 3_600_000L).toInt(),

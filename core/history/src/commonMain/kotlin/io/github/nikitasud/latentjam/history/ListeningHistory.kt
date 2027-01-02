@@ -341,16 +341,14 @@ public class DefaultListeningHistory(
             val others = ArrayList<String>()
             val laterLines = ArrayList<LaterLine>()
             store.readEach { line ->
-                val event = ListenEvent.parse(line)
+                val event = ListenEvent.parseShared(line, ids)
                 if (event == null) {
                     if (line.isNotBlank()) others += line
                     return@readEach
                 }
-                val shared = ids.getOrPut(event.trackId.value) { event.trackId }
-                val kept = if (shared.value === event.trackId.value) event else event.copy(trackId = shared)
-                parsed += kept
-                folded.add(kept)
-                if (ListenEvent.isLaterFormat(line)) laterLines += LaterLine(kept, line)
+                parsed += event
+                folded.add(event)
+                if (ListenEvent.isLaterFormat(line)) laterLines += LaterLine(event, line)
             }
             RestoredHistory(parsed, folded, others, laterLines)
         }
@@ -392,8 +390,8 @@ private class ListenCounts {
 
     fun add(event: ListenEvent) {
         val previous = last
-        val counted = previous?.let { stats[it.trackId] }
-        if (previous != null && counted != null && ListeningNormalization.resumes(previous, lastEnd, event)) {
+        if (previous != null && ListeningNormalization.resumes(previous, lastEnd, event)) {
+            val counted = stats.getValue(previous.trackId)
             val whole = ListeningNormalization.join(previous, event)
             // A skip can only stop being one: the halves together heard more, and may have reached the end.
             val noLongerSkipped = previous.skipped && !whole.skipped
