@@ -41,6 +41,22 @@ class MapPageCacheTest {
         assertEquals(1, reads)
     }
 
+    @Test fun `map return reuses one dot style and rebuilds for selection lens scale and history`() = runTest {
+        val cache = MapPageCache()
+        val layout = layout()
+        val page = cache.page(layout, mapOf(a to 0, b to 1), listOf("A", "B"), 1) { stats(7) }
+        val initial = page.dotVisuals(MapLens.WORLDS, 0, 1f)
+        assertSame(initial, page.dotVisuals(MapLens.WORLDS, 0, 1f))
+        val scaled = page.dotVisuals(MapLens.WORLDS, 0, 2f)
+        assertEquals(initial.maxRadiusPx * 2f, scaled.maxRadiusPx)
+        val selected = page.dotVisuals(MapLens.WORLDS, 1, 2f)
+        assertNotSame(scaled.layers, selected.layers)
+        val plays = page.dotVisuals(MapLens.PLAYS, MapDot.NO_REGION, 2f)
+        assertNotSame(selected, plays)
+        val cleared = cache.page(layout, mapOf(a to 0, b to 1), listOf("A", "B"), 2) { emptyMap() }
+        assertNotSame(plays, cleared.dotVisuals(MapLens.PLAYS, MapDot.NO_REGION, 2f))
+    }
+
     @Test fun `history updates and clearing change facts without loading or computing geometry`() = runTest {
         val cache = MapPageCache()
         val geometry = cache.layout(listOf(a, b), 10, { layout() }, { error("No recompute") })!!
@@ -197,6 +213,7 @@ class MapPageCacheTest {
         val afterPlay = cache.page(geometry, mapOf(a to 0, b to 1), listOf("Rock", "Jazz"), 2, regionsOne) { stats(4) }
         assertNotSame(first, afterPlay)
         assertSame(first.dotIndex, afterPlay.dotIndex)
+        assertSame(first.labelDensity, afterPlay.labelDensity)
         assertSame(first.centroids, afterPlay.centroids)
         assertSame(first.macroLabels, afterPlay.macroLabels)
 
@@ -206,6 +223,7 @@ class MapPageCacheTest {
         )
         val rebuilt = cache.page(geometry, mapOf(a to 0, b to 1), listOf("Rock", "Jazz"), 2, regionsRenamed) { stats(4) }
         assertNotSame(afterPlay, rebuilt)
+        assertNotSame(afterPlay.labelDensity, rebuilt.labelDensity)
         assertEquals(regionsRenamed, rebuilt.regions)
     }
 }

@@ -177,12 +177,14 @@ internal data class RailIndex(
  * would re-appear later keeps only its first anchor — a rail must never jump backwards
  * mid-alphabet.
  */
-internal fun railIndexOf(names: List<String?>): RailIndex {
+internal fun railIndexOf(names: List<String?>): RailIndex = railIndexOf(names) { it }
+
+internal inline fun <T> railIndexOf(rows: List<T>, nameOf: (T) -> String?): RailIndex {
     val buckets = mutableListOf<String>()
     val starts = mutableListOf<Int>()
     val seen = HashSet<String>()
-    names.forEachIndexed { index, name ->
-        val bucket = SongSorting.bucket(name)
+    rows.forEachIndexed { index, row ->
+        val bucket = SongSorting.bucket(nameOf(row))
         if (seen.add(bucket)) {
             buckets += bucket
             starts += index
@@ -190,6 +192,27 @@ internal fun railIndexOf(names: List<String?>): RailIndex {
     }
     return RailIndex(buckets, starts)
 }
+
+/**
+ * Only the final viewport needs cover identities when a scrub ends. Some Android descriptors
+ * rebuild the whole cover URI on access, so a page should not ask every song for one up front.
+ */
+internal class RailArtworkKeys(
+    override val size: Int,
+    private val keyAt: (Int) -> ArtworkLoadKey?,
+) : AbstractList<ArtworkLoadKey?>() {
+    // Structural list equality and hashCode would read every URI on a library refresh.
+    // Keep List's contract for consumers, but use a separate token for Compose keys.
+    val sourceKey = Any()
+
+    override fun get(index: Int): ArtworkLoadKey? {
+        if (index !in indices) throw IndexOutOfBoundsException("Index $index, size $size")
+        return keyAt(index)
+    }
+}
+
+internal fun List<ArtworkLoadKey?>.railArtworkSourceKey(): Any =
+    if (this is RailArtworkKeys) sourceKey else this
 
 /** Bucket whose first item is at or before the viewport, with the final bucket pinned at list end. */
 internal fun currentRailBucketIndex(
@@ -230,6 +253,7 @@ internal fun GroupListWithRail(
     artworkKeys: List<ArtworkLoadKey?> = emptyList(),
     contentPadding: PaddingValues,
     indexEnabled: Boolean = true,
+    rail: RailIndex = remember(names) { railIndexOf(names) },
     onScrubbingChange: (Boolean) -> Unit = {},
     content: @Composable BoxScope.(
         railPadding: PaddingValues,
@@ -240,10 +264,9 @@ internal fun GroupListWithRail(
     require(artworkKeys.isEmpty() || artworkKeys.size == names.size) {
         "artworkKeys must be empty or aligned one-to-one with names"
     }
-    val rail = remember(names) { railIndexOf(names) }
     ListWithRail(
         rail = rail,
-        catalogKey = Triple(names, artworkKeys, indexEnabled),
+        catalogKey = names to indexEnabled,
         artworkKeys = artworkKeys,
         contentPadding = contentPadding,
         indexEnabled = indexEnabled,
@@ -288,24 +311,22 @@ internal fun ListWithRail(
         }
     }
     val previewListState = rememberLazyListState()
-    // Identity matters: labels/anchors may stay equal while backing rows or covers change.
-    val railCatalogKey = remember(catalogKey, rail, artworkKeys) { Any() }
+    val railCatalogKey = remember(catalogKey, rail, artworkKeys.railArtworkSourceKey()) { Any() }
     val artworkLoadGate = remember(railCatalogKey) { ArtworkLoadGate() }
     var railScrubbing by remember(railCatalogKey) { mutableStateOf(false) }
     val reportScrubbing by rememberUpdatedState(onScrubbingChange)
     DisposableEffect(railCatalogKey) {
         onDispose { reportScrubbing(false) }
     }
-    var previewBucketIndex by remember(railCatalogKey) { mutableStateOf<Int?>(null) }
-    val previewRequested = railScrubbing && previewBucketIndex != null
-    val hasArtwork = remember(artworkKeys) { artworkKeys.any { it != null } }
+    var previewReady by remember(railCatalogKey) { mutableStateOf(false) }
+    val previewRequested = railScrubbing && previewReady
     val activeBucket by remember(rail, listState) {
         derivedStateOf {
             currentRailBucketIndex(
                 itemIndex = listState.firstVisibleItemIndex,
                 startIndexes = rail.startIndexes,
-                atEnd = listState.layoutInfo.totalItemsCount > 0 &&
-                    !listState.canScrollForward && listState.firstVisibleItemIndex > 0,
+                atEnd = !listState.canScrollForward && listState.firstVisibleItemIndex > 0 &&
+                    listState.layoutInfo.totalItemsCount > 0,
             )
                 ?.let(rail.buckets::get)
         }
@@ -324,7 +345,7 @@ internal fun ListWithRail(
         bottom = contentPadding.calculateBottomPadding(),
     )
     val artworkReporter: ((ArtworkLoadKey, ArtworkLoadState) -> Unit)? =
-        if (railScrubbing && hasArtwork) {
+        if (railScrubbing && artworkKeys.isNotEmpty()) {
             { key, state -> artworkLoadGate.record(key, state) }
         } else {
             null
@@ -364,7 +385,7 @@ internal fun ListWithRail(
                 activeBucket = activeBucket,
                 onPreviewJump = { bucketIndex ->
                     rail.startIndexes.getOrNull(bucketIndex)?.let { targetIndex ->
-                        previewBucketIndex = bucketIndex
+                        previewReady = true
                         // Requests before the next frame naturally coalesce to the latest finger.
                         previewListState.requestScrollToItem(targetIndex)
                     }
@@ -393,6 +414,7 @@ internal fun ListWithRail(
                 },
                 onScrubbingChange = {
                     railScrubbing = it
+                    if (!it) previewReady = false
                     reportScrubbing(it)
                 },
             )
@@ -433,23 +455,22 @@ internal fun GridListWithRail(
         }
     }
     val previewGridState = rememberLazyGridState()
-    val railCatalogKey = remember(catalogKey, rail, artworkKeys) { Any() }
+    val railCatalogKey = remember(catalogKey, rail, artworkKeys.railArtworkSourceKey()) { Any() }
     val artworkLoadGate = remember(railCatalogKey) { ArtworkLoadGate() }
     var railScrubbing by remember(railCatalogKey) { mutableStateOf(false) }
     val reportScrubbing by rememberUpdatedState(onScrubbingChange)
     DisposableEffect(railCatalogKey) {
         onDispose { reportScrubbing(false) }
     }
-    var previewBucketIndex by remember(railCatalogKey) { mutableStateOf<Int?>(null) }
-    val previewRequested = railScrubbing && previewBucketIndex != null
-    val hasArtwork = remember(artworkKeys) { artworkKeys.any { it != null } }
+    var previewReady by remember(railCatalogKey) { mutableStateOf(false) }
+    val previewRequested = railScrubbing && previewReady
     val activeBucket by remember(rail, gridState) {
         derivedStateOf {
             currentRailBucketIndex(
                 itemIndex = gridState.firstVisibleItemIndex,
                 startIndexes = rail.startIndexes,
-                atEnd = gridState.layoutInfo.totalItemsCount > 0 &&
-                    !gridState.canScrollForward && gridState.firstVisibleItemIndex > 0,
+                atEnd = !gridState.canScrollForward && gridState.firstVisibleItemIndex > 0 &&
+                    gridState.layoutInfo.totalItemsCount > 0,
             )
                 ?.let(rail.buckets::get)
         }
@@ -468,7 +489,7 @@ internal fun GridListWithRail(
         bottom = contentPadding.calculateBottomPadding(),
     )
     val artworkReporter: ((ArtworkLoadKey, ArtworkLoadState) -> Unit)? =
-        if (railScrubbing && hasArtwork) {
+        if (railScrubbing && artworkKeys.isNotEmpty()) {
             { key, state -> artworkLoadGate.record(key, state) }
         } else {
             null
@@ -505,7 +526,7 @@ internal fun GridListWithRail(
                 activeBucket = activeBucket,
                 onPreviewJump = { bucketIndex ->
                     rail.startIndexes.getOrNull(bucketIndex)?.let { targetIndex ->
-                        previewBucketIndex = bucketIndex
+                        previewReady = true
                         previewGridState.requestScrollToItem(targetIndex)
                     }
                 },
@@ -533,6 +554,7 @@ internal fun GridListWithRail(
                 },
                 onScrubbingChange = {
                     railScrubbing = it
+                    if (!it) previewReady = false
                     reportScrubbing(it)
                 },
             )

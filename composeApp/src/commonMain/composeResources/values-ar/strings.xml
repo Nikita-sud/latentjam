@@ -212,6 +212,7 @@
     <string name="search_sound_placeholder">صِف الصوت أو الأجواء</string>
     <string name="search_sound_hint">جرّب «بيانو هادئ» أو «أوركسترا ملحمية»</string>
     <string name="search_sound_unavailable">يتطلب البحث بالصوت أغاني حلّلها SMART.</string>
+    <string name="search_sound_failed">تعذّر البحث حسب الصوت هذه المرة.</string>
     <string name="search_placeholder">أغنية أو فنان أو كلمات</string>
     <string name="cd_close_search">إغلاق البحث</string>
     <string name="cd_clear_query">مسح نص البحث</string>
@@ -679,11 +680,11 @@
     <string name="settings_licenses">تراخيص المصادر المفتوحة</string>
     <string name="settings_licenses_body">إشعارات LatentJam والنماذج المضمّنة وبرامج الجهات الخارجية</string>
     <string name="settings_license_models">نماذج الصوت وSMART</string>
-    <string name="settings_license_models_body">أوزان الصوت MobileNetV4 التي أنتجها LatentJam مرخّصة وفق Apache-2.0. يستخدم النموذج الطالب timm ‏(Apache-2.0) وقد دُرّب بالتقطير من EfficientAT ‏(MIT، حقوق النشر © 2022 Florian Schmid).</string>
+    <string name="settings_license_models_body">أوزان الصوت MobileNetV4 التي أنتجها LatentJam مرخّصة وفق Apache-2.0. استُخدم في التدريب timm ‏(Apache-2.0) ومخرجات EfficientAT MN10 ‏(الكود بترخيص MIT، © 2022 Florian Schmid) وMeta PE-AV Large وLAION CLAP2-L (كلاهما بترخيص Apache-2.0).</string>
     <string name="settings_license_text_model">نموذج النص</string>
     <string name="settings_license_text_model_body">مُرمِّز النص المضمّن ومفرداته درّبهما LatentJam لمحاكاة sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0)، وهما مرخّصان وفق Apache-2.0.</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">يستخدم استدلال النماذج على الجهاز Microsoft ONNX Runtime بموجب ترخيص MIT. حقوق النشر © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">يشغّل التطبيق النماذج محليًا باستخدام lj-infer المرخّص بموجب Apache 2.0. ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz وWikidata</string>
     <string name="settings_license_aliases_body">بيانات البحث المضمّنة عن الأسماء البديلة للفنانين مشتقة من MusicBrainz وWikidata ومتاحة وفق CC0.</string>
     <string name="settings_license_libraries">مكتبات الجهات الخارجية</string>

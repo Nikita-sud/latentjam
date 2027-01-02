@@ -183,6 +183,7 @@
     <string name="search_sound_placeholder">Describe el sonido o el ambiente</string>
     <string name="search_sound_hint">Prueba con «piano suave» u «orquesta épica»</string>
     <string name="search_sound_unavailable">La búsqueda por sonido requiere canciones analizadas por SMART.</string>
+    <string name="search_sound_failed">La búsqueda por sonido no ha funcionado esta vez.</string>
     <string name="search_placeholder">Canción, artista o letra</string>
     <string name="cd_close_search">Cerrar la búsqueda</string>
     <string name="cd_clear_query">Borrar el texto de búsqueda</string>
@@ -590,11 +591,11 @@
     <string name="settings_licenses">Licencias de código abierto</string>
     <string name="settings_licenses_body">Avisos de LatentJam, los modelos incluidos y el software de terceros</string>
     <string name="settings_license_models">Modelos de audio y SMART</string>
-    <string name="settings_license_models_body">Los pesos de audio MobileNetV4 creados por LatentJam tienen licencia Apache-2.0. El modelo alumno usa timm (Apache-2.0) y se destiló de EfficientAT (MIT, copyright © 2022 Florian Schmid).</string>
+    <string name="settings_license_models_body">Los pesos de audio MobileNetV4 creados por LatentJam tienen licencia Apache-2.0. El entrenamiento utilizó timm (Apache-2.0) y las salidas de EfficientAT MN10 (código con licencia MIT, © 2022 Florian Schmid), Meta PE-AV Large y LAION CLAP2-L (ambos con licencia Apache-2.0).</string>
     <string name="settings_license_text_model">Modelo de texto</string>
     <string name="settings_license_text_model_body">El codificador de texto incluido y su vocabulario fueron entrenados por LatentJam para reproducir sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0) y tienen licencia Apache-2.0.</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">La inferencia de modelos en el dispositivo usa Microsoft ONNX Runtime con licencia MIT. Copyright © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">La aplicación ejecuta los modelos en el dispositivo con lj-infer, bajo la licencia Apache 2.0. ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz y Wikidata</string>
     <string name="settings_license_aliases_body">Los datos incluidos para buscar alias de artistas se derivan de MusicBrainz y Wikidata y se ofrecen bajo CC0.</string>
     <string name="settings_license_libraries">Bibliotecas de terceros</string>

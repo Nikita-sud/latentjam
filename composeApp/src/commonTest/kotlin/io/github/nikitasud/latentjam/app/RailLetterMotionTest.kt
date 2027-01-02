@@ -5,6 +5,41 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class RailLetterMotionTest {
+    @Test fun interruptedTransitionReversesFromVisibleLetters() {
+        val a = RailGlyph(15f, 1f, 1f, 0f)
+        val b = RailGlyph(45f, 1f, 0f, 0f)
+        val first = mapOf("A" to a, "B" to b)
+        val second = mapOf("A" to b, "Я" to a)
+        val forward = RailMorph(first, second, reduced = false)
+        val halfway = forward.snapshot(Motion.APPEAR_MS / 2f)
+        assertTrue(halfway.getValue("A").y > a.y && halfway.getValue("A").y < b.y)
+        for (letter in listOf("B", "Я")) {
+            val alpha = halfway.getValue(letter).alpha
+            assertTrue(alpha > 0f && alpha < 1f)
+        }
+        val reverse = RailMorph(halfway, first, reduced = false)
+        assertEquals(halfway, reverse.snapshot(0f))
+        assertEquals(first, reverse.snapshot(reverse.duration.toFloat()))
+    }
+
+    @Test fun reducedMotionSnapsPositionsAndFadesOnlyBriefly() {
+        val glyph = RailGlyph(15f, 1f, 0f, 0f)
+        val next = mapOf("A" to glyph.copy(y = 45f))
+        val motion = RailMorph(mapOf("A" to glyph, "Б" to glyph.copy(y = 45f)), next, reduced = true)
+        assertEquals(Motion.REDUCED_MS, motion.duration)
+        assertEquals(45f, motion.at("A", 0f).y)
+        assertEquals(next, motion.snapshot(motion.duration.toFloat()))
+    }
+
+    @Test fun changingOnlyHighlightKeepsPositionsAndUsesQuickTiming() {
+        val glyph = RailGlyph(15f, 1f, 0f, 0f)
+        val next = mapOf("A" to glyph.copy(active = 1f, disc = 1f))
+        val motion = RailMorph(mapOf("A" to glyph), next, reduced = false)
+        assertEquals(Motion.QUICK_MS, motion.duration)
+        assertEquals(glyph.y, motion.at("A", Motion.QUICK_MS / 2f).y)
+        assertEquals(next, motion.snapshot(motion.duration.toFloat()))
+    }
+
     @Test fun commonLettersHaveNewPositionsWithoutChangingIdentity() {
         val first = railLetterPositions(listOf("A", "B", "C"), "A", 300f, 18f, 6f)
         val next = railLetterPositions(listOf("A", "C"), "C", 300f, 18f, 6f)

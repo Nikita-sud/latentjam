@@ -4,28 +4,29 @@
  */
 package io.github.nikitasud.latentjam.app
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -168,62 +169,98 @@ internal fun MorphingRailLetters(
     val positions = remember(buckets, activeBucket, railHeightPx, labelPx, paddingPx) {
         railLetterPositions(buckets, activeBucket, railHeightPx.toFloat(), labelPx, paddingPx)
     }
-    val transition = updateTransition(positions, label = "rail-page-letters")
-    val letters = remember(transition.currentState, transition.targetState) {
-        (transition.currentState.keys + transition.targetState.keys).toList()
-    }
-    Box(Modifier.fillMaxSize()) {
-        letters.forEach { letter -> key(letter) {
-            val fallback = positions[letter] ?: transition.currentState[letter] ?: 0f
-            val y = transition.animateFloat(
-                transitionSpec = {
-                    if (reduceMotion) snap() else tween(Motion.NAVIGATION_MS, easing = Motion.NavigationEasing)
-                },
-                label = "rail-letter-position",
-            ) { it[letter] ?: fallback }
-            val opacity = transition.animateFloat(
-                transitionSpec = {
-                    tween(if (reduceMotion) Motion.REDUCED_MS else Motion.APPEAR_MS)
-                },
-                label = "rail-letter-opacity",
-            ) { if (letter in it) 1f else 0f }
+    // The enclosing pill owns accessibility and hit testing. Render its decorative
+    // letters in one pass, with a single animation clock for the whole alphabet.
+    val target = remember(positions, activeBucket, scrubbing) {
+        positions.mapValues { (letter, y) ->
             val active = letter == activeBucket
-            val color by animateColorAsState(
-                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                tween(if (reduceMotion) Motion.REDUCED_MS else Motion.QUICK_MS),
-                label = "rail-active-letter",
+            RailGlyph(y, 1f, if (active) 1f else 0f, if (active && scrubbing) 1f else 0f)
+        }
+    }
+    var motion by remember { mutableStateOf(RailMorph(target, target, reduceMotion)) }
+    var elapsed by remember { mutableFloatStateOf(Motion.NAVIGATION_MS.toFloat()) }
+    LaunchedEffect(target, reduceMotion) {
+        if (motion.to == target && motion.reduced == reduceMotion) return@LaunchedEffect
+        // Reverse from the actual drawn positions, even halfway through the last swipe.
+        val from = motion.snapshot(elapsed)
+        motion = RailMorph(from, target, reduceMotion)
+        elapsed = 0f
+        val duration = motion.duration
+        animate(0f, duration.toFloat(), animationSpec = tween(duration, easing = LinearEasing)) { value, _ ->
+            elapsed = value
+        }
+        motion = RailMorph(target, target, reduceMotion)
+    }
+    val measurer = rememberTextMeasurer(cacheSize = 96)
+    val style = MaterialTheme.typography.labelSmall
+    val activeColor = MaterialTheme.colorScheme.primary
+    val normalColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Spacer(Modifier.fillMaxSize().drawWithCache {
+        val segment = motion
+        val constraints = Constraints(maxWidth = size.width.roundToInt(), maxHeight = labelPx.roundToInt())
+        val layouts = segment.letters.map { letter ->
+            val active = segment.to[letter]?.active == 1f
+            measurer.measure(
+                letter, style.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Normal),
+                maxLines = 1, constraints = constraints,
             )
-            // The pressed letter gets a disc so the finger can see what it holds even while the
-            // label under it changes; at rest the colour alone marks where the list is.
-            val disc by animateFloatAsState(
-                if (active && scrubbing) 1f else 0f,
-                tween(if (reduceMotion) Motion.REDUCED_MS else Motion.QUICK_MS),
-                label = "rail-active-disc",
-            )
-            val discColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-            Box(
-                Modifier.fillMaxWidth().height(labelHeight).graphicsLayer {
-                    translationY = y.value - labelPx / 2f
-                    alpha = opacity.value
-                }.drawBehind {
-                    if (disc > 0f) {
-                        drawCircle(
-                            color = discColor,
-                            radius = minOf(size.width, size.height + 2.dp.toPx()) / 2f,
-                            alpha = disc,
-                        )
-                    }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    letter,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    color = color,
-                    maxLines = 1,
+        }
+        onDrawBehind {
+            val time = elapsed
+            segment.letters.forEachIndexed { i, letter ->
+                val glyph = segment.at(letter, time)
+                if (glyph.alpha <= 0f) return@forEachIndexed
+                val layout = layouts[i]
+                if (glyph.disc > 0f) {
+                    drawCircle(
+                        color = activeColor.copy(alpha = 0.18f * glyph.disc * glyph.alpha),
+                        radius = minOf(size.width, labelPx + 2.dp.toPx()) / 2f,
+                        center = Offset(center.x, glyph.y),
+                    )
+                }
+                drawText(
+                    textLayoutResult = layout,
+                    color = lerp(normalColor, activeColor, glyph.active),
+                    topLeft = Offset((size.width - layout.size.width) / 2f, glyph.y - layout.size.height / 2f),
+                    alpha = glyph.alpha,
                 )
             }
-        } }
+        }
+    })
+}
+
+internal data class RailGlyph(val y: Float, val alpha: Float, val active: Float, val disc: Float)
+
+internal class RailMorph(
+    private val from: Map<String, RailGlyph>,
+    val to: Map<String, RailGlyph>,
+    val reduced: Boolean,
+) {
+    val letters = (from.keys + to.keys).toList()
+    val duration = when {
+        reduced -> Motion.REDUCED_MS
+        from.keys != to.keys || from.any { (key, a) -> a.y != to[key]?.y || a.alpha != 1f } -> Motion.NAVIGATION_MS
+        else -> Motion.QUICK_MS
     }
+
+    fun at(key: String, ms: Float): RailGlyph {
+        val previous = from[key]
+        val next = to[key]
+        val a = previous ?: next!!.copy(alpha = 0f)
+        val b = next ?: a.copy(alpha = 0f, active = 0f, disc = 0f)
+        if (a == b || ms >= duration) return b
+        fun progress(length: Int) = (ms / (if (reduced) Motion.REDUCED_MS else length)).coerceIn(0f, 1f)
+        val position = if (reduced) 1f else Motion.NavigationEasing.transform(progress(Motion.NAVIGATION_MS))
+        val fade = FastOutSlowInEasing.transform(progress(Motion.APPEAR_MS))
+        val highlight = FastOutSlowInEasing.transform(progress(Motion.QUICK_MS))
+        return RailGlyph(
+            a.y + (b.y - a.y) * position,
+            a.alpha + (b.alpha - a.alpha) * fade,
+            a.active + (b.active - a.active) * highlight,
+            a.disc + (b.disc - a.disc) * highlight,
+        )
+    }
+
+    fun snapshot(ms: Float): Map<String, RailGlyph> =
+        letters.associateWith { at(it, ms) }.filterValues { it.alpha > 0f }
 }

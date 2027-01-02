@@ -215,9 +215,17 @@ internal fun albumFolderKeys(node: FolderNode): Set<String> =
  * The folders a mark on a row of the folder list names: that row stands for the folder at its path on every
  * storage volume ([FOLDER_TRACKS_ROUTE_PREFIX]), so each of them. None for the row of files in a volume's root.
  */
-internal fun albumFolderKeys(folder: FolderGroup): Set<String> = folder.tracks.mapNotNullTo(LinkedHashSet()) { track ->
-    val place = FolderTree.locate(track.storageVolume, track.folderPath)
-    if (place.path.isEmpty()) null else FolderTree.keyOf(place.volume, place.path)
+internal fun albumFolderKeys(folder: FolderGroup): Set<String> = buildSet {
+    // A folder of thousands of downloads usually has just one (volume, path). Avoid parsing
+    // and rebuilding the same path for every song as its row enters the viewport.
+    var previous: TrackDescriptor? = null
+    for (track in folder.tracks) {
+        val last = previous
+        if (last != null && last.storageVolume == track.storageVolume && last.folderPath == track.folderPath) continue
+        previous = track
+        val place = FolderTree.locate(track.storageVolume, track.folderPath)
+        if (place.path.isNotEmpty()) add(FolderTree.keyOf(place.volume, place.path))
+    }
 }
 
 /** Whether every one of [keys] is marked as an album; a row with nothing to mark never is. */
@@ -254,6 +262,28 @@ private fun rememberAlbumMarks(settings: AppSettings): AlbumMarks? {
     }
 }
 
+/** A single completed tree survives page disposal. Only a matching snapshot may reuse it. */
+internal class FolderTreeMemory {
+    private var source: List<TrackDescriptor>? = null
+    private var order: SortChoice<FolderSort>? = null
+    private var tree: FolderTree? = null
+
+    fun cached(songs: List<TrackDescriptor>, choice: SortChoice<FolderSort>): FolderTree? =
+        if (source === songs && order == choice) tree else null
+
+    suspend fun load(songs: List<TrackDescriptor>, choice: SortChoice<FolderSort>): FolderTree {
+        cached(songs, choice)?.let { return it }
+        val built = withContext(Dispatchers.Default) {
+            FolderTree.build(songs, choice.sort.trackOrder(choice.direction))
+        }
+        // Back on the caller after the cancellable handoff. A disposed page cannot publish.
+        source = songs
+        order = choice
+        tree = built
+        return built
+    }
+}
+
 /**
  * The Folders tab: the folder tree a file explorer would show (the default), or every folder in one
  * list as before. The tree walks down one folder at a time, its subfolders first and then the
@@ -264,6 +294,8 @@ private fun rememberAlbumMarks(settings: AppSettings): AlbumMarks? {
 @Composable
 internal fun FoldersPage(
     catalog: LibraryCatalog,
+    treeMemory: FolderTreeMemory,
+    folderRail: GroupRail,
     playback: PlaybackController,
     /** The page is on screen and nothing covers it, so the system Back is the tree's to take. */
     active: Boolean,
@@ -312,6 +344,7 @@ internal fun FoldersPage(
             when (shownView) {
                 FolderView.LIST -> FolderList(
                     folders = catalog.folders,
+                    rail = folderRail,
                     direction = orders.folders,
                     selectionMode = selectionMode,
                     selectedTrackIds = selectedTrackIds,
@@ -323,6 +356,7 @@ internal fun FoldersPage(
                 )
                 FolderView.TREE -> FolderTreeBrowser(
                     songs = catalog.songs,
+                    memory = treeMemory,
                     trackOrder = folderSort,
                     direction = orders.folders,
                     placeKey = treeKey,
@@ -405,6 +439,7 @@ private fun FolderViewOption(
 @Composable
 private fun FolderList(
     folders: List<FolderGroup>,
+    rail: GroupRail,
     direction: SongSortDirection,
     selectionMode: Boolean,
     selectedTrackIds: Set<TrackId>,
@@ -416,7 +451,8 @@ private fun FolderList(
 ) {
     GroupListWithRail(
         onScrubbingChange = onRailScrubbingChange,
-        names = remember(folders) { folders.map { it.name } },
+        names = rail.names,
+        rail = rail.index,
         contentPadding = contentPadding,
     ) { railPadding, listState, _ ->
         var previousOrder by remember { mutableStateOf(direction) }
@@ -460,6 +496,7 @@ private fun FolderList(
 @Composable
 private fun FolderTreeBrowser(
     songs: List<TrackDescriptor>,
+    memory: FolderTreeMemory,
     /** How each folder's own tracks are ordered ([AppSettings.folderSort]). */
     trackOrder: SortChoice<FolderSort>,
     direction: SongSortDirection,
@@ -478,10 +515,8 @@ private fun FolderTreeBrowser(
     contentPadding: PaddingValues,
 ) {
     // Built off the main thread like the catalog; a rescan keeps showing the last tree until then.
-    val tree by produceState<FolderTree?>(initialValue = null, songs, trackOrder) {
-        value = withContext(Dispatchers.Default) {
-            FolderTree.build(songs, trackOrder.sort.trackOrder(trackOrder.direction))
-        }
+    val tree by produceState(memory.cached(songs, trackOrder), memory, songs, trackOrder) {
+        value = memory.load(songs, trackOrder)
     }
     val volumeNames by produceState(initialValue = emptyMap<String, String>(), songs) {
         value = AppGraph.library.storageVolumeNames()
@@ -718,7 +753,9 @@ private fun FolderLevel(
             )
         }
         items(folders, key = { "folder:${it.key}" }, contentType = { "folder" }) { folder ->
-            val all = remember(folder, direction) { folder.allTracks(direction) }
+            // Browsing needs only the counts already on the node. Flatten a whole branch
+            // only when a selection actually needs its tracks.
+            val all by remember(folder, direction) { lazy(LazyThreadSafetyMode.NONE) { folder.allTracks(direction) } }
             val title = labels.of(folder)
             val albumKeys = remember(folder) { albumFolderKeys(folder) }
             val album = albumMarks?.stateOf(albumKeys)

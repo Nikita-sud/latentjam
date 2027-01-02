@@ -85,7 +85,7 @@ internal fun AdaptiveCollectionIndex(
 
 @Composable
 internal fun SectionedGroupListWithRail(
-    names: List<String?>,
+    groups: GroupRail,
     artworkKeys: List<ArtworkLoadKey?>,
     contentPadding: PaddingValues,
     onScrubbingChange: (Boolean) -> Unit,
@@ -96,17 +96,22 @@ internal fun SectionedGroupListWithRail(
         headers: Map<Int, String>,
     ) -> Unit,
 ) {
-    val index = remember(names) { railIndexOf(names) }
-    val headers = remember(index) { index.startIndexes.zip(index.buckets).toMap() }
-    AdaptiveCollectionIndex(names.size, index.buckets.size, contentPadding) { indexed ->
+    val index = groups.index
+    AdaptiveCollectionIndex(groups.names.size, index.buckets.size, contentPadding) { indexed ->
+        val headers = if (indexed) remember(index) {
+            buildMap<Int, String> {
+                index.startIndexes.forEachIndexed { position, start -> put(start, index.buckets[position]) }
+            }
+        } else emptyMap()
         GroupListWithRail(
-            names = names,
+            names = groups.names,
+            rail = index,
             artworkKeys = artworkKeys,
             contentPadding = contentPadding,
             indexEnabled = indexed,
             onScrubbingChange = onScrubbingChange,
         ) { padding, state, reporter ->
-            content(padding, state, reporter, if (indexed) headers else emptyMap())
+            content(padding, state, reporter, headers)
         }
     }
 }

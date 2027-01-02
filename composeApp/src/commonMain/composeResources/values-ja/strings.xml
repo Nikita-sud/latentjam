@@ -169,6 +169,7 @@
     <string name="search_sound_placeholder">音や雰囲気を言葉で入力</string>
     <string name="search_sound_hint">「優しいピアノ」や「壮大なオーケストラ」をお試しください</string>
     <string name="search_sound_unavailable">音で検索するには、SMART で解析済みの曲が必要です。</string>
+    <string name="search_sound_failed">今回は音による検索ができませんでした。</string>
     <string name="search_placeholder">曲名・アーティスト・歌詞</string>
     <string name="cd_close_search">検索を閉じる</string>
     <string name="cd_clear_query">検索キーワードを消去</string>
@@ -561,11 +562,11 @@
     <string name="settings_licenses">オープンソースライセンス</string>
     <string name="settings_licenses_body">LatentJam、同梱モデル、サードパーティ製ソフトウェアに関する表示</string>
     <string name="settings_license_models">オーディオおよび SMART モデル</string>
-    <string name="settings_license_models_body">LatentJam が作成した MobileNetV4 オーディオモデルの重みは Apache-2.0 です。生徒モデルは timm（Apache-2.0）を使用し、EfficientAT（MIT、copyright © 2022 Florian Schmid）から蒸留されています。</string>
+    <string name="settings_license_models_body">LatentJam が作成した MobileNetV4 オーディオモデルの重みは Apache-2.0 です。学習には timm（Apache-2.0）と、EfficientAT MN10（コードは MIT ライセンス、© 2022 Florian Schmid）、Meta PE-AV Large および LAION CLAP2-L（後者の 2 モデルは Apache-2.0）の出力を使用しました。</string>
     <string name="settings_license_text_model">テキストモデル</string>
     <string name="settings_license_text_model_body">同梱のテキストエンコーダーと語彙は、sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0) を再現するよう LatentJam が学習させたもので、Apache-2.0 です。</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">端末上のモデル推論には、MIT License の Microsoft ONNX Runtime を使用しています。Copyright © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">端末上のモデル実行には Apache 2.0 ライセンスの lj-infer を使用しています。 ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz と Wikidata</string>
     <string name="settings_license_aliases_body">同梱のアーティスト別名検索データは MusicBrainz と Wikidata から派生し、CC0 で提供されています。</string>
     <string name="settings_license_libraries">サードパーティ製ライブラリ</string>

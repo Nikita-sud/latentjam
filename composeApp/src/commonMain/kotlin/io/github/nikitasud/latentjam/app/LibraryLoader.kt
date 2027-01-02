@@ -16,6 +16,8 @@ import io.github.nikitasud.latentjam.library.MusicLibrary
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 
 /** What became of one reading of the library; see [LibraryLoader.read]. */
@@ -29,6 +31,9 @@ internal enum class LibraryRead {
     /** The source gave no answer ([keepsShownLibrary]); nobody was told, and the old library stays. */
     NO_ANSWER,
 }
+
+/** From this many songs on, two readings of the library are compared off the main thread. */
+private const val LARGE_LIBRARY = 2_000
 
 /** Where the first reading of the library stands. Once a library is shown it is [DONE] for good: a later scan replaces it. */
 internal enum class LibraryReading { UNDER_WAY, FAILED, DONE }
@@ -198,7 +203,17 @@ internal class LibraryLoader(
         if (keepsShownLibrary(scan, tracks)) return LibraryRead.NO_ANSWER
         // Remembered embedded genres upgrade the scan before anything downstream sees it:
         // the system scanner keeps one genre per track, the files themselves keep them all.
-        val enriched = enrichment.apply(scan.tracks)
+        val fresh = enrichment.apply(scan.tracks)
+        // Every return to the app reads the library again, nearly always to the same list. The state holders compare
+        // the lists on the main thread; given the list they already hold they see it at once.
+        val shown = tracks
+        val same = shown != null && shown.size >= LARGE_LIBRARY && withContext(Dispatchers.Default) { fresh == shown }
+        val enriched = when {
+            // Another list was shown while the two were compared, by a pass that learned more about the files.
+            tracks !== shown -> enrichment.apply(scan.tracks)
+            same && shown != null -> shown
+            else -> fresh
+        }
         // Scans finish in any order: one that began before a newer one published, or before a track was hidden,
         // must not put its older library back.
         when (scanState.order.finish(scanToken)) {

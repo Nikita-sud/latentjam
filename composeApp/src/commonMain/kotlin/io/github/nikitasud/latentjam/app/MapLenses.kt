@@ -176,29 +176,55 @@ object MapLenses {
         (fraction * RAMP_STEPS).toInt().coerceIn(0, RAMP_STEPS - 1)
 }
 
+/** A bit per dot in paint order. Only the Worlds lens changes layers on selection. */
+internal class MapDotLayers(dots: List<MapDot>, lens: MapLens, selected: Int) {
+    val masks = Array(3) { LongArray(wordCount(dots.size)) }
+
+    init {
+        dots.forEachIndexed { index, dot ->
+            val layer = MapLenses.layer(lens, dot, selected)
+            masks[layer].setBit(index)
+        }
+    }
+}
+
+private fun wordCount(size: Int) = (size + 63) / 64
+
+private fun LongArray.setBit(index: Int) {
+    val word = index / 64
+    this[word] = this[word] or (1L shl (index % 64))
+}
+
 /**
- * A small spatial index for a static map page. Queries keep original dot order, so overlapping
- * marks retain their original paint order. Pan frames within the same cells reuse one index array;
- * full overview frames use the original array without sorting or collecting anything.
+ * Prefix masks for the 16 columns and rows cost about 42 KiB at the 10,000-track limit.
+ * XOR of two prefixes gives the cells between them. Reading their intersection from low
+ * bits to high preserves the original order within each layer without sorting on a pinch.
+ * Queries and the single cached result belong to the UI thread.
  */
 internal class MapDotIndex(dots: List<MapDot>) {
-    private val offsets = IntArray(GRID_SIDE * GRID_SIDE + 1)
-    private val entries: IntArray
-    private val all: IntArray
+    private val columns = Array(GRID_SIDE + 1) { LongArray(wordCount(dots.size)) }
+    private val rows = Array(GRID_SIDE + 1) { LongArray(wordCount(dots.size)) }
+    private val visible = LongArray(wordCount(dots.size))
+    private val originalOrder = arrayOf(columns.last())
     private var cachedLeft = -1
     private var cachedTop = -1
     private var cachedRight = -1
     private var cachedBottom = -1
+    private var cachedLayers: MapDotLayers? = null
     private var cachedIndices = IntArray(0)
 
     init {
-        val valid = dots.indices.filter { dots[it].x.isFinite() && dots[it].y.isFinite() }
-        all = valid.toIntArray()
-        for (index in valid) offsets[bucket(dots[index]) + 1]++
-        for (index in 1 until offsets.size) offsets[index] += offsets[index - 1]
-        entries = IntArray(valid.size)
-        val next = offsets.copyOf()
-        for (index in valid) entries[next[bucket(dots[index])]++] = index
+        dots.forEachIndexed { index, dot ->
+            if (!dot.x.isFinite() || !dot.y.isFinite()) return@forEachIndexed
+            columns[cell(dot.x) + 1].setBit(index)
+            rows[cell(dot.y) + 1].setBit(index)
+        }
+        for (i in 1..GRID_SIDE) {
+            for (word in visible.indices) {
+                columns[i][word] = columns[i][word] or columns[i - 1][word]
+                rows[i][word] = rows[i][word] or rows[i - 1][word]
+            }
+        }
     }
 
     /** Candidate indices; the renderer applies its exact circle-edge clipping afterwards. */
@@ -209,40 +235,43 @@ internal class MapDotIndex(dots: List<MapDot>) {
         panX: Float,
         panY: Float,
         paddingPx: Float,
+        layers: MapDotLayers? = null,
     ): IntArray {
         if (width <= 0f || height <= 0f || zoom <= 0f) return EMPTY
         val left = cell((-panX - paddingPx) / (width * zoom))
         val top = cell((-panY - paddingPx) / (height * zoom))
         val right = cell((width - panX + paddingPx) / (width * zoom))
         val bottom = cell((height - panY + paddingPx) / (height * zoom))
-        if (left == 0 && top == 0 && right == GRID_SIDE - 1 && bottom == GRID_SIDE - 1) return all
-        if (left == cachedLeft && top == cachedTop && right == cachedRight && bottom == cachedBottom) {
-            return cachedIndices
-        }
+        if (left == cachedLeft && top == cachedTop && right == cachedRight && bottom == cachedBottom &&
+            layers === cachedLayers
+        ) return cachedIndices
 
         var count = 0
-        for (row in top..bottom) {
-            val start = row * GRID_SIDE + left
-            val end = row * GRID_SIDE + right + 1
-            count += offsets[end] - offsets[start]
+        for (word in visible.indices) {
+            val x = columns[right + 1][word] xor columns[left][word]
+            val y = rows[bottom + 1][word] xor rows[top][word]
+            visible[word] = x and y
+            count += visible[word].countOneBits()
         }
-        val visible = IntArray(count)
+        val indices = IntArray(count)
         var next = 0
-        for (row in top..bottom) {
-            val start = offsets[row * GRID_SIDE + left]
-            val end = offsets[row * GRID_SIDE + right + 1]
-            for (entry in start until end) visible[next++] = entries[entry]
+        for (layer in layers?.masks ?: originalOrder) {
+            for (word in visible.indices) {
+                var bits = visible[word] and layer[word]
+                while (bits != 0L) {
+                    indices[next++] = word * 64 + bits.countTrailingZeroBits()
+                    bits = bits and (bits - 1)
+                }
+            }
         }
-        visible.sort()
         cachedLeft = left
         cachedTop = top
         cachedRight = right
         cachedBottom = bottom
-        cachedIndices = visible
-        return visible
+        cachedLayers = layers
+        cachedIndices = indices
+        return indices
     }
-
-    private fun bucket(dot: MapDot): Int = cell(dot.y) * GRID_SIDE + cell(dot.x)
 
     private fun cell(value: Float): Int = (value * GRID_SIDE).toInt().coerceIn(0, GRID_SIDE - 1)
 

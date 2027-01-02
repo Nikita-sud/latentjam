@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -90,8 +91,18 @@ internal fun PublishPageRail(
     })
 }
 
+/** Observe the midpoint and drag state here, outside the pager's large content scope. */
 @Composable
 internal fun PagerAlphabetRail(
+    pager: PagerState,
+    pages: List<StartPage>,
+    slots: Map<StartPage, PageRailSlot>,
+) {
+    PagerAlphabetRail(pages.getOrNull(pager.currentPage)?.let(slots::get), pager.isScrollInProgress)
+}
+
+@Composable
+private fun PagerAlphabetRail(
     slot: PageRailSlot?,
     paging: Boolean,
     modifier: Modifier = Modifier,

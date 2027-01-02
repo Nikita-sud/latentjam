@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.ui.util.lerp as lerpFloat
@@ -245,6 +246,8 @@ internal class PlayerExpansion(open: Boolean, private val scope: CoroutineScope)
     private fun endOf(open: Boolean): Float = if (open) 1f else 0f
 }
 
+private const val PARK_AFTER_MS = 100L
+
 /** Set once the full player has been composed; plain, because only composition writes it. */
 private class PlayerWarmth {
     var warm = false
@@ -279,7 +282,9 @@ private class PlayerSheetGeometry {
 @Composable
 internal fun PlayerSheet(
     expansion: PlayerExpansion,
-    open: Boolean,
+    quiet: ScreenQuiet,
+    /** Read in here, not by the caller: it flips on the first frame of every opening and closing. */
+    open: () -> Boolean,
     onOpenChange: (Boolean) -> Unit,
     hasTrack: Boolean,
     pillHeight: Dp,
@@ -298,6 +303,8 @@ internal fun PlayerSheet(
     ) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    @Suppress("NAME_SHADOWING")
+    val open = open()
     val reduceMotion = rememberReduceMotion()
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -347,7 +354,15 @@ internal fun PlayerSheet(
         derivedStateOf { expansion.progress > 0f && (expansion.progress < 1f || expansion.dragging) }
     }
     // The player is on screen or on its way there.
-    val revealed = open || !atMini || pillPressed
+    val onScreen = open || !atMini || pillPressed
+    // It stops following playback and is put away just after the close has come to rest: that work on
+    // the last frame of the movement was a visible catch, and on a still screen nobody sees it.
+    var closing by remember { mutableStateOf(onScreen) }
+    LaunchedEffect(onScreen) {
+        if (!onScreen) delay(PARK_AFTER_MS)
+        closing = onScreen
+    }
+    val revealed = onScreen || closing
     // Back while a finger lifts the closed player from the pill: nothing is open to close, so it
     // means "not now", and the release goes back to the mini player instead of leaving the app.
     // Switched at the touch, not at the first move: registering a platform back callback costs a
@@ -361,14 +376,15 @@ internal fun PlayerSheet(
         }
     }
     // Composing and first drawing the full player is the most expensive thing the sheet does
-    // (about 100 ms on an emulator). It happens once, on the first touch of the pill or the first
-    // open, and is then kept: below the pill, inactive and drawn at zero alpha it costs nothing
-    // per frame. The pill and the flying cover are kept with it, so no drag ever starts by
-    // composing anything.
+    // (about 50 ms on a fast phone). It happens once, on a still screen soon after the pill appears
+    // or at the latest on the first touch of it, and is then kept: below the pill, inactive and
+    // drawn at zero alpha it costs nothing per frame. The pill and the flying cover are kept with
+    // it, so no drag ever starts by composing anything.
     var warmRequested by remember { mutableStateOf(false) }
     val warmth = remember { PlayerWarmth() }
     if (revealed || warmRequested) warmth.warm = true
     val warm = warmth.warm
+    if (hasTrack && !warm) LaunchedEffect(quiet) { quiet.prepare { warmRequested = true } }
 
     fun Density.pill(size: Size): Rect = miniPlayerBounds(
         width = size.width,
@@ -418,7 +434,7 @@ internal fun PlayerSheet(
     }
 
     AnimatedVisibility(
-        visible = hasTrack || revealed,
+        visible = hasTrack || onScreen,
         modifier = modifier.fillMaxSize(),
         enter = if (reduceMotion) {
             fadeIn(tween(Motion.REDUCED_MS))

@@ -291,7 +291,7 @@ internal class LocalBackupRestoreException(
 ) : IllegalStateException("Local backup restore stopped after ${completedSections.size} sections", cause)
 
 /** What the listener is told once a restore attempt ends. */
-internal enum class LocalBackupRestoreMessage { RESTORED, RESTORED_UNMATCHED, PARTIAL, FAILED, INVALID }
+internal enum class LocalBackupRestoreMessage { RESTORED, RESTORED_UNMATCHED, PARTIAL, FAILED, NO_MUSIC, INVALID }
 
 /**
  * How Settings closes a restore attempt. [reloadApp] says whether the app has to re-read what the
@@ -317,6 +317,8 @@ internal fun localBackupRestoreOutcome(result: Result<LocalBackupRestoreReport>)
                 LocalBackupRestoreOutcome(reloadApp = false, message = LocalBackupRestoreMessage.INVALID)
             failure is LocalBackupRestoreException && failure.completedSections.isNotEmpty() ->
                 LocalBackupRestoreOutcome(reloadApp = true, message = LocalBackupRestoreMessage.PARTIAL)
+            (failure.cause as? LocalBackupLibraryUnavailableException)?.libraryEmpty == true ->
+                LocalBackupRestoreOutcome(reloadApp = false, message = LocalBackupRestoreMessage.NO_MUSIC)
             else -> LocalBackupRestoreOutcome(reloadApp = false, message = LocalBackupRestoreMessage.FAILED)
         }
     }
@@ -336,9 +338,10 @@ internal fun localBackupRestoreOutcome(result: Result<LocalBackupRestoreReport>)
 /**
  * The device library matched none of the snapshot track references while the snapshot carries some.
  * A scan without matches is not proof that the tracks are gone, so a replace restore that would drop
- * those references is refused.
+ * those references is refused. With no track in the library at all ([libraryEmpty]) a merge is refused as well.
  */
-internal class LocalBackupLibraryUnavailableException(message: String) : IllegalStateException(message)
+internal class LocalBackupLibraryUnavailableException(message: String, val libraryEmpty: Boolean = false) :
+    IllegalStateException(message)
 
 internal class LocalBackupFormatException(message: String) : IllegalArgumentException(message)
 
@@ -1616,20 +1619,23 @@ internal class LocalBackupService(
         // device scan. Replacing stored sets with what such a scan can match would drop playlists,
         // history, hidden tracks, and SMART exclusions for good, so REPLACE is refused before any
         // section is applied. An empty library is the special case in which nothing can match.
-        // MERGE still imports whatever the library can confirm. Favourites and duplicate decisions
+        // MERGE still imports whatever the library can confirm, but not from an empty library: on a phone where the app
+        // was just installed and may not read the music yet, it left empty playlists, dropped the history and said that
+        // the backup was restored. Favourites and duplicate decisions
         // count from v9 on; an older file leaves both alone, so it cannot empty them either.
         val newSections = snapshot.carriesFavoritesAndDuplicateDecisions
         val replacesTrackReferences = sections.playlists || sections.listeningHistory ||
             sections.hiddenTracks || sections.smartExclusions ||
             (newSections && (sections.favorites || sections.duplicateDecisions))
-        if (mode == LocalBackupRestoreMode.REPLACE && replacesTrackReferences &&
+        if ((mode == LocalBackupRestoreMode.REPLACE || currentTracks.isEmpty()) && replacesTrackReferences &&
             snapshot.tracks.isNotEmpty() && confirmed.values.none { it != null }
         ) {
             throw LocalBackupRestoreException(
                 completedSections = emptySet(),
                 cause = LocalBackupLibraryUnavailableException(
                     "The device library matched none of the snapshot track references, " +
-                        "so a replace restore was refused",
+                        "so the restore was refused",
+                    libraryEmpty = currentTracks.isEmpty(),
                 ),
             )
         }

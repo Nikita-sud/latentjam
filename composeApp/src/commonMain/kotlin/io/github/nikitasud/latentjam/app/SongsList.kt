@@ -123,8 +123,8 @@ internal fun SectionedSongsList(
                 startIndexes = sectionStarts,
                 // A restored LazyListState cannot scroll until its first measure. That is not
                 // the end of the list: keep the restored section highlighted during this frame.
-                atEnd = listState.layoutInfo.totalItemsCount > 0 &&
-                    !listState.canScrollForward && listState.firstVisibleItemIndex > 0,
+                atEnd = !listState.canScrollForward && listState.firstVisibleItemIndex > 0 &&
+                    listState.layoutInfo.totalItemsCount > 0,
             )
                 ?.let { indexed[it].bucket }
         }
@@ -140,9 +140,9 @@ internal fun SectionedSongsList(
     DisposableEffect(railCatalogKey) {
         onDispose { reportRailScrubbing(false) }
     }
-    var railPreviewBucketIndex by remember(railCatalogKey) { mutableStateOf<Int?>(null) }
+    var railPreviewReady by remember(railCatalogKey) { mutableStateOf(false) }
     val railPreviewListState = rememberLazyListState()
-    val previewRequested = railScrubbing && railPreviewBucketIndex != null
+    val previewRequested = railScrubbing && railPreviewReady
     val unknownTitle = stringResource(Res.string.track_untitled)
     val unknownArtist = stringResource(Res.string.track_unknown_artist)
 
@@ -258,7 +258,8 @@ internal fun SectionedSongsList(
                 activeBucket = activeBucket,
                 onPreviewJump = { bucketIndex ->
                     indexed.getOrNull(bucketIndex)?.let { section ->
-                        railPreviewBucketIndex = bucketIndex
+                        // Subsequent letters move only the preview, without recomposing the page.
+                        railPreviewReady = true
                         // Multiple pointer events before a frame naturally coalesce to the latest
                         // request; only the lightweight mirror is remeasured during the drag.
                         railPreviewListState.requestScrollToItem(section.emitStartIndex)
@@ -298,6 +299,7 @@ internal fun SectionedSongsList(
                 },
                 onScrubbingChange = {
                     railScrubbing = it
+                    if (!it) railPreviewReady = false
                     reportRailScrubbing(it)
                 },
             )

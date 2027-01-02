@@ -161,9 +161,7 @@ internal fun PlaylistsTabContent(
     // that trade was every listener who had scrolled somewhere on purpose. The way back up is
     // the fast-travel button instead of a forced teleport.
     //
-    // A plain remember() did not hold that promise: the tabs live in a pager that keeps no page
-    // beyond the viewport (App.kt, beyondViewportPageCount = 0), so the offset died with the
-    // page it was remembered in. rememberLazyListState saves it inside the page's
+    // A tab can be hidden or the pager recreated. rememberLazyListState saves its offset in the
     // SaveableStateProvider and hands it back on return — the way the other tabs keep theirs.
     val listState = rememberLazyListState()
     val reduceMotion = rememberReduceMotion()
@@ -440,8 +438,9 @@ private fun PlaylistRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Artwork(
-            uri = playlistCoverUri(playlist.customArtworkRef)
-                ?: tracks.firstNotNullOfOrNull { it.artworkUri },
+            uri = remember(playlist.customArtworkRef, tracks) {
+                playlistCoverUri(playlist.customArtworkRef) ?: tracks.firstNotNullOfOrNull { it.artworkUri }
+            },
             size = 48.dp,
             cornerRadius = 12.dp,
             modifier = artworkModifier,
@@ -775,8 +774,9 @@ internal fun AddToPlaylistSheet(
                         )
                         Column {
                             Text(text = playlist.name, style = MaterialTheme.typography.bodyLarge.metadata())
+                            val count = resolvedSize(playlist)
                             Text(
-                                text = pluralStringResource(Res.plurals.count_tracks, resolvedSize(playlist), resolvedSize(playlist)),
+                                text = pluralStringResource(Res.plurals.count_tracks, count, count),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

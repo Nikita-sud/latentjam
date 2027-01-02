@@ -100,7 +100,9 @@ internal fun ReorderableLazyList(
     draggedItem: @Composable (Int, Modifier) -> Unit,
     content: @Composable (Int?) -> Unit,
 ) {
-    var drag by remember(identity, canReorder, itemCount, leadingItems) { mutableStateOf<ListDrag?>(null) }
+    val dragState = remember(identity, canReorder, itemCount, leadingItems, listState) { mutableStateOf<ListDrag?>(null) }
+    var drag by dragState
+    val draggedIndex by remember(dragState) { derivedStateOf { drag?.from } }
     val latestMove by rememberUpdatedState(onMove)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -108,20 +110,30 @@ internal fun ReorderableLazyList(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val edge = with(density) { 56.dp.toPx() }
     val maximum = with(density) { 720.dp.toPx() }
-    fun visibleRows(): List<ReorderableRow> {
-        val layout = listState.layoutInfo
-        return visibleReorderRows(
-            layout.visibleItemsInfo.map { ReorderableRow(it.index, it.offset, it.size) },
-            leadingItems, itemCount, layout.viewportStartOffset,
-        )
+    // A pointer move changes the floating layer, not the list layout. Share the visible
+    // rows across hit testing, edge scrolling and clipping until that layout changes.
+    val rows by remember(listState, leadingItems, itemCount) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            visibleReorderRows(
+                layout.visibleItemsInfo.map { ReorderableRow(it.index, it.offset, it.size) },
+                leadingItems, itemCount, layout.viewportStartOffset,
+            )
+        }
     }
     fun viewportBottom(): Int {
         val layout = listState.layoutInfo
         // Bottom padding reserves space for the floating player/navigation controls.
         return layout.viewportEndOffset - layout.viewportStartOffset - layout.afterContentPadding
     }
-    LaunchedEffect(drag?.from, identity, canReorder, itemCount, leadingItems) {
-        if (drag == null) return@LaunchedEffect
+    val atEdge by remember(dragState, edge, maximum) {
+        derivedStateOf {
+            val active = drag ?: return@derivedStateOf false
+            reorderEdgeScrollSpeed(active.pointerY, 0, viewportBottom(), edge, maximum) != 0f
+        }
+    }
+    LaunchedEffect(dragState, atEdge, edge, maximum) {
+        if (!atEdge) return@LaunchedEffect
         var previous = withFrameNanos { it }
         while (drag != null) {
             val now = withFrameNanos { it }
@@ -130,11 +142,11 @@ internal fun ReorderableLazyList(
             val active = drag ?: break
             val bottom = viewportBottom()
             val speed = reorderEdgeScrollSpeed(active.pointerY, 0, bottom, edge, maximum)
-            val delta = reorderScrollDelta(speed * elapsed, visibleRows(), itemCount, bottom)
+            val delta = reorderScrollDelta(speed * elapsed, rows, itemCount, bottom)
             if (delta != 0f) listState.scrollBy(delta)
         }
     }
-    Box(Modifier.fillMaxWidth().pointerInput(identity, canReorder, itemCount, leadingItems, handleWidth, rtl) {
+    Box(Modifier.fillMaxWidth().pointerInput(dragState, handleWidth, rtl) {
         if (!canReorder) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(
@@ -147,7 +159,7 @@ internal fun ReorderableLazyList(
             } else {
                 awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
             }
-            val row = visibleRows().firstOrNull {
+            val row = rows.firstOrNull {
                 held.position.y >= it.top && held.position.y < it.top + it.height
             } ?: return@awaitEachGesture
             if (handleWidth != null) down.consume()
@@ -163,7 +175,6 @@ internal fun ReorderableLazyList(
                     if (!change.pressed) {
                         change.consume()
                         val active = drag ?: break
-                        val rows = visibleRows()
                         val bounds = reorderBounds(rows, viewportBottom()) ?: break
                         val top = bounds.rowTop(active.top, active.height)
                         val target = reorderDropIndex(top + active.height / 2f, rows)
@@ -180,19 +191,18 @@ internal fun ReorderableLazyList(
             } finally { drag = null }
         }
     }) {
-        content(drag?.from)
-        drag?.let { active ->
-            val bounds = reorderBounds(visibleRows(), viewportBottom())
-            if (bounds != null) {
-                // Clamp the preview, not the pointer: holding beyond an edge still scrolls.
-                // Clip unusually tall rows too, so they cannot cover headers or player controls.
-                Box(Modifier.matchParentSize().drawWithContent {
-                    clipRect(top = bounds.top, bottom = bounds.bottom) { this@drawWithContent.drawContent() }
-                }) {
-                    draggedItem(active.from, Modifier.fillMaxWidth().graphicsLayer {
-                        translationY = bounds.rowTop(active.top, active.height)
-                    })
-                }
+        content(draggedIndex)
+        draggedIndex?.let { index ->
+            val bounds by remember(dragState) { derivedStateOf { reorderBounds(rows, viewportBottom()) } }
+            // Clip unusually tall rows too, so they cannot cover headers or player controls.
+            Box(Modifier.matchParentSize().drawWithContent {
+                val area = bounds ?: return@drawWithContent
+                clipRect(top = area.top, bottom = area.bottom) { this@drawWithContent.drawContent() }
+            }) {
+                draggedItem(index, Modifier.fillMaxWidth().graphicsLayer {
+                    val active = drag ?: return@graphicsLayer
+                    translationY = bounds?.rowTop(active.top, active.height) ?: 0f
+                })
             }
         }
     }

@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import io.github.nikitasud.latentjam.library.AlbumSort
 import io.github.nikitasud.latentjam.library.FolderSort
+import io.github.nikitasud.latentjam.library.IosPrivateFiles
 import io.github.nikitasud.latentjam.library.SongSort
 import io.github.nikitasud.latentjam.playback.sanitizeCrossfadeSeconds
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,23 @@ internal actual val lockScreenPlayerAvailable: Boolean = false
 internal class IosAppSettings : AppSettings {
 
     private val defaults = NSUserDefaults.standardUserDefaults
+    private val loudness = payloadFile(KEY_TRACK_LOUDNESS)
+    private val genres = payloadFile(KEY_TRACK_GENRES)
+    private val resumeQueue = IosLongText(
+        name = KEY_RESUME_QUEUE_STATE,
+        files = IosPrivateFiles.payloads(),
+        readShort = { defaults.objectForKey(KEY_RESUME_QUEUE_STATE) as? String },
+        writeShort = { text ->
+            if (text == null) defaults.removeObjectForKey(KEY_RESUME_QUEUE_STATE) else defaults.setObject(text, KEY_RESUME_QUEUE_STATE)
+        },
+    )
+
+    private fun payloadFile(key: String) = IosPayloadFile(
+        name = key,
+        files = IosPrivateFiles.payloads(),
+        readLegacy = { defaults.objectForKey(key) as? String },
+        removeLegacy = { defaults.removeObjectForKey(key) },
+    )
     private val mutableTheme = MutableStateFlow(
         defaults.stringForKey(KEY_THEME)
             ?.let { stored -> ThemeMode.entries.firstOrNull { it.name == stored } }
@@ -289,19 +307,13 @@ internal class IosAppSettings : AppSettings {
         mutablePlaylistSortOrders.value = orders
     }
 
-    override fun readTrackLoudnessPayload(): String? =
-        defaults.objectForKey(KEY_TRACK_LOUDNESS) as? String
+    override fun readTrackLoudnessPayload(): String? = loudness.read()
 
-    override fun writeTrackLoudnessPayload(payload: String) {
-        defaults.setObject(payload, KEY_TRACK_LOUDNESS)
-    }
+    override fun writeTrackLoudnessPayload(payload: String) = loudness.write(payload)
 
-    override fun readTrackGenresPayload(): String? =
-        defaults.objectForKey(KEY_TRACK_GENRES) as? String
+    override fun readTrackGenresPayload(): String? = genres.read()
 
-    override fun writeTrackGenresPayload(payload: String) {
-        defaults.setObject(payload, KEY_TRACK_GENRES)
-    }
+    override fun writeTrackGenresPayload(payload: String) = genres.write(payload)
 
     override fun readAudioCarryOversPayload(): String? =
         defaults.objectForKey(KEY_AUDIO_CARRY_OVERS) as? String
@@ -367,7 +379,7 @@ internal class IosAppSettings : AppSettings {
         val trackId = defaults.objectForKey(KEY_RESUME_TRACK) as? String ?: return null
         val mode = defaults.objectForKey(KEY_RESUME_MODE) as? String ?: return null
         val position = (defaults.objectForKey(KEY_RESUME_POSITION) as? NSNumber)?.longLongValue ?: 0L
-        val encodedQueueState = defaults.objectForKey(KEY_RESUME_QUEUE_STATE) as? String
+        val encodedQueueState = resumeQueue.read()
         val queueState = encodedQueueState?.let(::decodeResumeQueueState)
         val legacyQueueIds = if (encodedQueueState == null) {
             (defaults.objectForKey(KEY_RESUME_QUEUE) as? String)
@@ -408,7 +420,7 @@ internal class IosAppSettings : AppSettings {
             defaults.removeObjectForKey(KEY_RESUME_SOURCE_KIND)
             defaults.removeObjectForKey(KEY_RESUME_SOURCE_NAME)
             defaults.removeObjectForKey(KEY_RESUME_SOURCE_REFERENCE)
-            defaults.removeObjectForKey(KEY_RESUME_QUEUE_STATE)
+            resumeQueue.write(null)
             defaults.removeObjectForKey(KEY_RESUME_QUEUE)
         } else {
             defaults.setObject(state.trackId, KEY_RESUME_TRACK)
@@ -433,9 +445,9 @@ internal class IosAppSettings : AppSettings {
             // ids, including imported paths containing commas or delimiter characters.
             defaults.removeObjectForKey(KEY_RESUME_QUEUE)
             if (state.queueTrackIds.isEmpty()) {
-                defaults.removeObjectForKey(KEY_RESUME_QUEUE_STATE)
+                resumeQueue.write(null)
             } else {
-                defaults.setObject(
+                resumeQueue.write(
                     encodeResumeQueueState(
                         ResumeQueueState(
                             queueTrackIds = state.queueTrackIds,
@@ -446,7 +458,6 @@ internal class IosAppSettings : AppSettings {
                             smartPlanPositions = state.smartPlanPositions,
                         ),
                     ),
-                    KEY_RESUME_QUEUE_STATE,
                 )
             }
         }

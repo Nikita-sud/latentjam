@@ -7,6 +7,7 @@ package io.github.nikitasud.latentjam.app
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Process
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.UUID
 
 /** Small saved metadata survives a permission prompt or process recreation; consumed intents do not. */
@@ -133,7 +135,7 @@ private suspend fun libraryTrackOfExternalAudio(
         // The platform can translate document aliases to a MediaStore row; a provider failure
         // must not prevent the exact volume/path fallback supported by older Android versions.
         val mediaUri = try {
-            MediaStore.getMediaUri(context, Uri.parse(source))?.toString()
+            answerOf { MediaStore.getMediaUri(context, Uri.parse(source))?.toString() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -171,13 +173,31 @@ private suspend fun libraryTrackOfExternalAudio(
 }
 
 /** The name and size the sender reports for [source], the size read from its descriptor where no column gives one. */
-private fun foreignAudioFacts(context: Context, source: String): ForeignAudioFacts {
+private suspend fun foreignAudioFacts(context: Context, source: String): ForeignAudioFacts = try {
+    answerOf { asked -> foreignAudioFacts(context, source, asked) }
+} catch (_: IOException) {
+    // The file is not recognised then, and the copy that follows, which has a limit of its own, reports it.
+    ForeignAudioFacts(null, null, foreignPathHint(source))
+}
+
+/** What a sender answers; an [IOException] when it does not: one on slow or absent storage may never do so. */
+private suspend fun <T> answerOf(ask: (CancellationSignal) -> T): T {
+    fun now() = System.nanoTime() / 1_000_000
+    val asked = CancellationSignal()
+    val since = now()
+    return withStallWatch(FACTS_LIMIT_MS, FACTS_CHECK_MS, ::now, { since }, asked::cancel) { ask(asked) }
+}
+
+private const val FACTS_LIMIT_MS = 15_000L
+private const val FACTS_CHECK_MS = 500L
+
+private fun foreignAudioFacts(context: Context, source: String, asked: CancellationSignal): ForeignAudioFacts {
     val uri = Uri.parse(source)
     var name: String? = null
     var size: Long? = null
     try {
         context.contentResolver.query(
-            uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null,
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null, asked,
         )?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -191,12 +211,12 @@ private fun foreignAudioFacts(context: Context, source: String): ForeignAudioFac
     } catch (_: Exception) {
         // Some providers answer no query at all; the descriptor below still tells the size.
     }
-    return ForeignAudioFacts(name, size ?: contentLength(context, source), foreignPathHint(source))
+    return ForeignAudioFacts(name, size ?: contentLength(context, source, asked), foreignPathHint(source))
 }
 
 /** The byte length of [uri] as its provider serves it; null when unknown or unreadable. */
-private fun contentLength(context: Context, uri: String): Long? = try {
-    context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { descriptor ->
+private fun contentLength(context: Context, uri: String, asked: CancellationSignal? = null): Long? = try {
+    context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r", asked)?.use { descriptor ->
         descriptor.length.takeIf { it > 0 } ?: descriptor.parcelFileDescriptor.statSize.takeIf { it > 0 }
     }
 } catch (cancelled: CancellationException) {

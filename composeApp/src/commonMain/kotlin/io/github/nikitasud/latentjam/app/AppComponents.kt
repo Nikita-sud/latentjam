@@ -32,6 +32,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -249,6 +250,17 @@ internal fun Modifier.inactiveDuringTransition(inactive: Boolean): Modifier = if
             }
         }
 }
+
+/**
+ * A box that [inactiveDuringTransition] covers while [inactive] says so. The state is read here, and
+ * [content] comes from the caller, so a flip at the start of a movement re-runs neither of them.
+ */
+@Composable
+internal fun InactiveBox(
+    inactive: () -> Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) = Box(modifier = modifier.inactiveDuringTransition(inactive()), content = content)
 
 /** Static modal floor beneath a moving page, preventing taps through temporarily uncovered space. */
 @Composable
@@ -839,6 +851,10 @@ internal fun BrowseCarousel(
             } else {
                 (constraints.maxHeight - (labels.maxOfOrNull { it.height } ?: 0)) / 2
             }
+            // Placement runs for every drag frame. Reuse primitive buffers between measurements.
+            val sizes = if (dots || style == PageHeaderStyle.MENU) 0 else labels.size
+            val scales = FloatArray(sizes)
+            val centres = FloatArray(sizes)
             layout(constraints.maxWidth, constraints.maxHeight) {
                 if (labels.isEmpty()) return@layout
                 val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
@@ -867,22 +883,23 @@ internal fun BrowseCarousel(
                     }
                 }
                 // Blending the at-rest scales of both pages keeps every size continuous under the finger.
-                val scales = labels.indices.map { index ->
-                    val a = scaleBeside(index, from)
-                    a + (scaleBeside(index, to) - a) * fraction
-                }
-                // Chain the titles by their drawn widths, so the gaps stay the same at every scale.
                 var run = 0f
-                val centres = labels.mapIndexed { index, label ->
-                    val drawn = label.width * scales[index]
-                    (run + drawn / 2f).also { run += drawn + spacing }
+                labels.forEachIndexed { index, label ->
+                    val a = scaleBeside(index, from)
+                    val scale = a + (scaleBeside(index, to) - a) * fraction
+                    scales[index] = scale
+                    // Chain the titles by their drawn widths so the gaps stay constant.
+                    val drawn = label.width * scale
+                    centres[index] = run + drawn / 2f
+                    run += drawn + spacing
                 }
                 val anchor = centres[from] + (centres[to] - centres[from]) * fraction
                 labels.forEachIndexed { index, label ->
                     val centre = width / 2f + centres[index] - anchor
                     val distance = abs(index - position)
+                    val scale = scales[index]
                     label.placeRelativeWithLayer((centre - label.width / 2f).roundToInt(), top) {
-                        scaleX = scales[index]
+                        scaleX = scale
                         scaleY = scaleX
                         alpha = if (row) {
                             // The whole row stays readable; the current name is simply brighter.
@@ -1208,6 +1225,25 @@ internal class AlbumBrowseDerivation(
     }
 }
 
+internal fun ArtistGroup.railArtworkKey(): ArtworkLoadKey? =
+    tracks.firstNotNullOfOrNull { it.artworkUri }?.let { ArtworkLoadKey(stableGroupKey("artist", name), it) }
+
+internal fun GenreGroup.railArtworkKey(): ArtworkLoadKey? =
+    tracks.firstNotNullOfOrNull { it.artworkUri }?.let { ArtworkLoadKey(stableGroupKey("genre", name), it) }
+
+internal fun AlbumGroup.railArtworkKey(): ArtworkLoadKey? =
+    artworkUri?.let { ArtworkLoadKey("album:$key", it) }
+
+/** Only the viewport at the end of an alphabet jump waits for artwork. Headers have no bitmap. */
+internal fun albumRailArtworkKeys(sections: List<AlbumRailSection>, rail: RailIndex): List<ArtworkLoadKey?> {
+    if (rail.startIndexes.isEmpty()) return emptyList()
+    val last = sections.last()
+    return RailArtworkKeys(last.emitStartIndex + 1 + last.albums.size) { row ->
+        val section = sections[checkNotNull(currentRailBucketIndex(row, rail.startIndexes))]
+        section.albums.getOrNull(row - section.emitStartIndex - 1)?.railArtworkKey()
+    }
+}
+
 internal data class AlbumRailSection(
     val bucket: String,
     val albums: List<AlbumGroup>,
@@ -1251,6 +1287,7 @@ internal fun AlbumCard(
 ) {
     val platformContext = LocalPlatformContext.current
     val year = remember(album.tracks) { albumYearLabel(album.tracks) }
+    var covered by remember(album.artworkUri, railPreview) { mutableStateOf(false) }
     Column(
         modifier = modifier
             .then(
@@ -1271,10 +1308,9 @@ internal fun AlbumCard(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(16.dp.corner()))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .coverBackground { covered },
             contentAlignment = Alignment.Center,
         ) {
-            CoverPlaceholder(Modifier.matchParentSize())
             album.artworkUri?.let { requestUri ->
                 val imageModel = remember(requestUri, railPreview, platformContext) {
                     if (railPreview) {
@@ -1292,18 +1328,21 @@ internal fun AlbumCard(
                     modifier = Modifier.matchParentSize(),
                     contentScale = ContentScale.Crop,
                     onLoading = {
+                        covered = false
                         onArtworkLoadStateChanged?.invoke(
                             requestUri,
                             ArtworkLoadState.LOADING,
                         )
                     },
                     onSuccess = {
+                        covered = true
                         onArtworkLoadStateChanged?.invoke(
                             requestUri,
                             ArtworkLoadState.TERMINAL,
                         )
                     },
                     onError = {
+                        covered = false
                         onArtworkLoadStateChanged?.invoke(
                             requestUri,
                             ArtworkLoadState.TERMINAL,

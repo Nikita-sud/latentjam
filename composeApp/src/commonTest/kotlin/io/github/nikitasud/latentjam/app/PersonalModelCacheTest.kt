@@ -7,6 +7,8 @@ package io.github.nikitasud.latentjam.app
 import io.github.nikitasud.latentjam.history.DefaultListeningHistory
 import io.github.nikitasud.latentjam.history.HistoryStore
 import io.github.nikitasud.latentjam.history.ListenEvent
+import io.github.nikitasud.latentjam.history.ListenOrigin
+import io.github.nikitasud.latentjam.history.ListenStart
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.test.runTest
@@ -89,6 +91,28 @@ class PersonalModelCacheTest {
         assertEquals(1, history.moveListens(mapOf(TrackId("a") to TrackId("b"))))
         cache.model(library)
         assertEquals(4, read, "the model is built again")
+    }
+
+    @Test
+    fun anImportedLogInReverseSessionOrderKeepsStableTiesAndAgesToItsNewestListen() = runTest {
+        val library = listOf("a", "b").map { TrackDescriptor(id = TrackId(it), artist = "Artist", title = it, durationMs = 200_000L) }
+        fun session(at: Long) = library.map {
+            ListenEvent(it.id, at, 200_000L, 200_000L, completed = true, skipped = false, origin = ListenOrigin(ListenStart.USER_PICK))
+        }
+        val first = session(1_000L)
+        val second = session(86_401_000L)
+        suspend fun evidence(events: List<ListenEvent>): Pair<Int, Float> {
+            val history = DefaultListeningHistory(MemoryHistoryStore())
+            history.replace(events)
+            val cache = PersonalModelCache(history, artistKeysOf = { listOf("artist") }, localDay = { it / 86_400_000L }, clock = { 0L })
+            val model = assertNotNull(cache.model(library))
+            val a = model.songOf(TrackId("a"))
+            val b = model.songOf(TrackId("b"))
+            return model.sessions(a, b) to model.positive(a, b)
+        }
+        val chronological = evidence(first + second)
+        assertEquals(2, chronological.first)
+        assertEquals(chronological, evidence(second + first))
     }
 
     private class MemoryHistoryStore : HistoryStore {

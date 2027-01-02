@@ -124,10 +124,6 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
     )
     override val lockPlayerOverlayNoticeShown: StateFlow<Boolean> = mutableLockPlayerOverlayNoticeShown.asStateFlow()
 
-    private val mutableReinstallNoticeSeen = MutableStateFlow(
-        runCatching { preferences.getBoolean(KEY_REINSTALL_NOTICE_SEEN, false) }.getOrNull() ?: false,
-    )
-    override val reinstallNoticeSeen: StateFlow<Boolean> = mutableReinstallNoticeSeen.asStateFlow()
     private val mutableSongSort = MutableStateFlow(songSortFromPersisted(readString(KEY_SONG_SORT)))
     override val songSort: StateFlow<SortChoice<SongSort>> = mutableSongSort.asStateFlow()
     private val mutableAlbumSort = MutableStateFlow(albumSortFromPersisted(readString(KEY_ALBUM_SORT)))
@@ -286,11 +282,6 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
     override fun setLockPlayerOverlayNoticeShown(shown: Boolean) {
         preferences.edit().putBoolean(KEY_LOCK_PLAYER_OVERLAY_NOTICE_SHOWN, shown).apply()
         mutableLockPlayerOverlayNoticeShown.value = shown
-    }
-
-    override fun setReinstallNoticeSeen(seen: Boolean) {
-        preferences.edit().putBoolean(KEY_REINSTALL_NOTICE_SEEN, seen).apply()
-        mutableReinstallNoticeSeen.value = seen
     }
 
     override fun setArtistVariety(level: Int) {
@@ -480,7 +471,6 @@ internal class AndroidAppSettings(context: Context) : AppSettings {
         const val KEY_LOCK_SCREEN_PLAYER = "lock_screen_player"
         const val KEY_LOCK_PLAYER_VENDOR_NOTE_HIDDEN = "lock_player_vendor_note_hidden"
         const val KEY_LOCK_PLAYER_OVERLAY_NOTICE_SHOWN = "lock_player_overlay_notice_shown"
-        const val KEY_REINSTALL_NOTICE_SEEN = "reinstall_notice_seen"
         const val KEY_NORMALIZE_VOLUME = "normalize_volume"
         const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
         const val KEY_ADAPTIVE_CROSSFADE = "adaptive_crossfade"

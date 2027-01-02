@@ -1,9 +1,0 @@
-<resources>
-    <string name="reinstall_title">まもなく LatentJam の再インストールが必要になります</string>
-    <string name="reinstall_why">GitHub の LatentJam 1.0.0 は新しい鍵で署名されるため、Android ではこのバージョンに上書きインストールできません。</string>
-    <string name="reinstall_stores">Google Play か F-Droid への移行がいちばん簡単です。再インストールは一度だけで、その後の更新はそこから届きます。</string>
-    <string name="reinstall_steps">1. バックアップを保存します。\n2. LatentJam をアンインストールします。\n3. Google Play、F-Droid、または再び GitHub からインストールします。\n4. 設定でバックアップをインポートします。</string>
-    <string name="reinstall_after">音楽ファイルは端末に残ります。曲の解析はもう一度行われます。</string>
-    <string name="reinstall_backup">バックアップを保存</string>
-    <string name="reinstall_ok">わかりました</string>
-</resources>

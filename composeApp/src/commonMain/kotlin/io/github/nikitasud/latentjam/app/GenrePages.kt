@@ -181,11 +181,11 @@ internal fun CollectionSelection.genreGroups(): List<GenrePageGroup>? {
 internal fun CollectionSelection.genreGroupsRail(groups: List<GenrePageGroup>): CollectionRailPresentation {
     val alphabetical = place?.artist == null || railMode == CollectionRailMode.SECTION_TITLES
     if (!alphabetical) return CollectionRailPresentation(RailIndex(emptyList(), emptyList()), emptyList())
-    val rail = railIndexOf(groups.map { it.name })
+    val rail = railIndexOf(groups) { it.name }
     return CollectionRailPresentation(
         // The page's header is the list's first item.
         rail = rail.copy(startIndexes = rail.startIndexes.map { it + 1 }),
-        artworkKeys = listOf<ArtworkLoadKey?>(null) + groups.map { it.artworkKey() },
+        artworkKeys = RailArtworkKeys(1 + groups.size) { row -> groups.getOrNull(row - 1)?.artworkKey() },
     )
 }
 
@@ -220,9 +220,11 @@ internal suspend fun LibraryCatalog.genrePage(place: GenrePlace, albumOrder: Sor
     } ?: return null
     if (place.album == null) return artist.toSelection(albumOrder).copy(routeId = place.route, place = place)
     val album = if (place.album.isEmpty()) null else albumByKey(place.album) ?: return null
-    val tracks = LibraryCatalog.inAlbumOrder(
-        artist.tracks.filterIndexed { index, _ -> artist.albumKeys.getOrNull(index) == album?.key },
-    )
+    val tracks = withContext(Dispatchers.Default) {
+        LibraryCatalog.inAlbumOrder(
+            artist.tracks.filterIndexed { index, _ -> artist.albumKeys.getOrNull(index) == album?.key },
+        )
+    }
     if (tracks.isEmpty()) return null
     if (album != null && tracks.size == album.tracks.size) return album.toSelection().copy(place = place)
     return CollectionSelection(
@@ -347,10 +349,16 @@ internal class GenreGroupPage private constructor(
     companion object {
         /** Null for a page with no groups to offer, which is every page but a genre's and its artists'. */
         fun of(selection: CollectionSelection, actions: GenrePageActions?): GenreGroupPage? {
-            val groups = selection.genreGroups() ?: return null
             val place = selection.place ?: return null
             if (actions == null) return null
-            return GenreGroupPage(place, groups.takeIf { actions.views.at(place) == GenreView.GROUPS }, actions)
+            val hasGroups = when {
+                place.artist == null -> selection.artists != null
+                place.album == null -> selection.sections != null
+                else -> false
+            }
+            if (!hasGroups) return null
+            val shown = if (actions.views.at(place) == GenreView.GROUPS) selection.genreGroups() else null
+            return GenreGroupPage(place, shown, actions)
         }
     }
 }
@@ -417,7 +425,7 @@ internal fun GenrePageGroupRow(
     onToggleTracks: (List<TrackDescriptor>) -> Unit,
     onOpen: () -> Unit,
 ) {
-    val artwork = group.artworkKey()
+    val artwork = remember(group) { group.artworkKey() }
     GroupRow(
         title = group.name ?: stringResource(
             if (group.albumCount != null) Res.string.track_unknown_artist else Res.string.track_unknown_album,
@@ -426,7 +434,7 @@ internal fun GenrePageGroupRow(
             artistSubtitle(tracks = group.tracks.size, albums = group.albumCount)
         } else {
             listOfNotNull(
-                albumYearLabel(group.tracks).takeIf { group.name != null },
+                remember(group) { if (group.name == null) null else albumYearLabel(group.tracks) },
                 pluralStringResource(Res.plurals.count_tracks, group.tracks.size, group.tracks.size),
             ).joinToString(SUBTITLE_SEPARATOR)
         },

@@ -4,10 +4,11 @@
  */
 package io.github.nikitasud.latentjam.app
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -23,9 +24,18 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
  */
 @Composable
 internal fun CoverPlaceholder(modifier: Modifier = Modifier) {
+    Spacer(modifier.coverBackground())
+}
+
+/** Keep the tile behind transparent art. Only a missing or pending cover needs the mark. */
+@Composable
+internal fun Modifier.coverBackground(covered: () -> Boolean = { false }): Modifier {
     val surface = MaterialTheme.colorScheme.surfaceVariant
     val mark = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = MARK_ALPHA)
-    Canvas(modifier) { drawCoverPlaceholder(surface, mark) }
+    return drawBehind {
+        drawRect(surface)
+        if (!covered()) drawCoverMark(mark)
+    }
 }
 
 /**
@@ -33,8 +43,7 @@ internal fun CoverPlaceholder(modifier: Modifier = Modifier) {
  * The widget draws the same mark into its bitmap ([WAVEFORM_HEIGHTS], [WAVEFORM_SPACING],
  * [WAVEFORM_STROKE]).
  */
-private fun DrawScope.drawCoverPlaceholder(surface: Color, mark: Color) {
-    drawRect(surface)
+private fun DrawScope.drawCoverMark(mark: Color) {
     val side = minOf(size.width, size.height)
     WAVEFORM_HEIGHTS.forEachIndexed { index, height ->
         val x = center.x + (index - 2) * side * WAVEFORM_SPACING

@@ -2144,7 +2144,7 @@ internal class LocalBackupTest {
     }
 
     @Test
-    fun mergeRestoreStillImportsFromAnEmptyDeviceLibrary() = runTest {
+    fun mergeRestoreIntoAnEmptyDeviceLibraryIsRefusedAndChangesNothing() = runTest {
         val song = track("song", "Song", "Artist", "Album", 120_000)
         val source = fixture(listOf(song))
         source.playlists.create("Mix", listOf(song.id))
@@ -2159,13 +2159,14 @@ internal class LocalBackupTest {
         )
         destination.history.record(event(TrackId("kept"), 50))
 
-        val report = destination.service.importEncoded(encoded, LocalBackupRestoreMode.MERGE)
+        // Just installed again, without access to the music yet: an empty "Mix" and "Backup restored" would be wrong.
+        val result = runCatching { destination.service.importEncoded(encoded, LocalBackupRestoreMode.MERGE) }
 
-        assertEquals(0, report.resolvedTrackReferences)
-        assertEquals(1, report.unresolvedTrackReferences)
-        assertEquals(2, destination.playlists.all().size)
-        assertContains(destination.playlists.all().map { it.name }, "Kept")
-        assertContains(destination.playlists.all().map { it.name }, "Mix")
+        assertEquals(
+            LocalBackupRestoreOutcome(reloadApp = false, message = LocalBackupRestoreMessage.NO_MUSIC),
+            localBackupRestoreOutcome(result),
+        )
+        assertEquals(listOf("Kept"), destination.playlists.all().map { it.name })
         assertContentEquals(
             listOf("kept"),
             destination.history.recentEvents(Int.MAX_VALUE).map { it.trackId.value },
@@ -2455,9 +2456,10 @@ internal class LocalBackupTest {
         assertEquals(listOf(TrackId("kept")), destination.favorites.all())
         assertEquals(verdictsBefore, destination.settings.readDuplicateDismissalsPayload())
 
-        // A merge adds whatever the library confirms, here nothing, and takes nothing away.
-        val report = destination.service.importEncoded(encoded, LocalBackupRestoreMode.MERGE, onlyTheNewSections)
-        assertEquals(2, report.unresolvedTrackReferences)
+        // A merge could add nothing either.
+        assertFailsWith<LocalBackupRestoreException> {
+            destination.service.importEncoded(encoded, LocalBackupRestoreMode.MERGE, onlyTheNewSections)
+        }
         assertEquals(listOf(TrackId("kept")), destination.favorites.all())
         assertEquals(verdictsBefore, destination.settings.readDuplicateDismissalsPayload())
     }

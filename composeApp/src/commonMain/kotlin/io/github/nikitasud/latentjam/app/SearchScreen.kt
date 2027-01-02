@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +81,8 @@ import io.github.nikitasud.latentjam.app.generated.resources.search_no_matches
 import io.github.nikitasud.latentjam.app.generated.resources.search_by_text
 import io.github.nikitasud.latentjam.app.generated.resources.search_by_sound
 import io.github.nikitasud.latentjam.app.generated.resources.search_sound_placeholder
+import io.github.nikitasud.latentjam.app.generated.resources.search_sound_failed
+import io.github.nikitasud.latentjam.app.generated.resources.action_retry
 import io.github.nikitasud.latentjam.app.generated.resources.search_sound_hint
 import io.github.nikitasud.latentjam.app.generated.resources.search_sound_unavailable
 import io.github.nikitasud.latentjam.app.generated.resources.search_placeholder
@@ -162,6 +165,14 @@ internal fun SearchScreen(
     }
     val query = queryField.text
     val smartEnabled by AppGraph.settings.smartEnabled.collectAsState()
+    // Start during the opening animation, before the field takes focus. The effect is
+    // cancelled if Search closes, is covered by the player or SMART is switched off.
+    LaunchedEffect(active, smartEnabled) {
+        if (!active || !smartEnabled) return@LaunchedEffect
+        val engine = AppGraph.engine
+        engine.state.first { it is EngineState.Ready }
+        engine.warmSearch()
+    }
     val canSearchSound = smartEnabled && AppGraph.engine.supportsSoundSearch
     var preferSound by rememberSaveable { mutableStateOf(false) }
     val bySound = canSearchSound && preferSound
@@ -205,6 +216,9 @@ internal fun SearchScreen(
     }
     var resultQuery by remember(songs, bySound) { mutableStateOf("") }
     var isSearching by remember(songs, bySound) { mutableStateOf(false) }
+    // The last description could not be searched for, which is not the same as nothing sounding like it.
+    var soundFailed by remember(songs, bySound) { mutableStateOf(false) }
+    var soundRetries by remember { mutableIntStateOf(0) }
     var trackStats by remember { mutableStateOf<Map<TrackId, TrackStats>>(emptyMap()) }
     // A slower read from an older action must not replace the result of a newer record/remove/clear.
     var recentOperationRevision by remember { mutableLongStateOf(0L) }
@@ -240,7 +254,7 @@ internal fun SearchScreen(
     }
     // Keep text ranking and audio retrieval independent. Switching modes immediately clears
     // the previous queue, even when the field still contains the exact same query.
-    LaunchedEffect(bySound, soundReady, active, searchIndex, query) {
+    LaunchedEffect(bySound, soundReady, active, searchIndex, query, soundRetries) {
         if (!bySound || !active) return@LaunchedEffect
         val needle = query.trim()
         val index = searchIndex
@@ -260,6 +274,7 @@ internal fun SearchScreen(
             ask = { AppGraph.engine.soundSearch(needle, SEMANTIC_CANDIDATE_LIMIT) },
             show = { found ->
                 results = soundMatches(index.byId, found.orEmpty())
+                soundFailed = found == null
                 resultQuery = needle
                 isSearching = false
             },
@@ -564,6 +579,7 @@ internal fun SearchScreen(
             val presentation = SearchPresentation(
                 mode = contentMode,
                 bySound = bySound,
+                soundFailed = soundFailed,
                 query = if (searchPending && resultQuery.isNotBlank()) {
                     resultQuery
                 } else {
@@ -604,8 +620,11 @@ internal fun SearchScreen(
                 when (shown.mode) {
                     SearchContentMode.Loading -> SearchLoading()
 
-                    SearchContentMode.NoMatches ->
+                    SearchContentMode.NoMatches -> if (shown.soundFailed) {
+                        SoundSearchFailed(onRetry = { soundRetries++ })
+                    } else {
                         CenteredHint(stringResource(Res.string.search_no_matches, bidiWrap(shown.query)), announce = true)
+                    }
 
                     SearchContentMode.Results -> LazyColumn(
                         state = resultsListState,
@@ -809,7 +828,7 @@ internal fun searchContentMode(
 internal suspend fun semanticAnswers(
     smartOn: Flow<Boolean>,
     vectorsReady: Flow<Boolean>,
-    ask: suspend () -> List<ScoredTrack>,
+    ask: suspend () -> List<ScoredTrack>?,
     show: (List<ScoredTrack>?) -> Unit,
 ) {
     smartOn.collectLatest { on ->
@@ -831,6 +850,7 @@ internal suspend fun semanticAnswers(
 private data class SearchPresentation(
     val mode: SearchContentMode,
     val bySound: Boolean,
+    val soundFailed: Boolean,
     val query: String,
     val results: List<TrackDescriptor>,
     val lyricSnippets: Map<TrackId, String>,
@@ -926,6 +946,24 @@ private fun CenteredHint(text: String, announce: Boolean = false) {
             // each time a scan changes it.
             modifier = if (announce) Modifier.announced() else Modifier,
         )
+    }
+}
+
+@Composable
+private fun SoundSearchFailed(onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(20.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(Res.string.search_sound_failed),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.announced(),
+        )
+        TextButton(onClick = onRetry) { Text(stringResource(Res.string.action_retry)) }
     }
 }
 

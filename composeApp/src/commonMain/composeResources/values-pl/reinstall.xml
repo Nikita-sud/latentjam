@@ -1,9 +1,0 @@
-<resources>
-    <string name="reinstall_title">Wkrótce trzeba będzie zainstalować LatentJam od nowa</string>
-    <string name="reinstall_why">LatentJam 1.0.0 na GitHubie będzie podpisany nowym kluczem i Android nie zainstaluje go w miejsce tej wersji.</string>
-    <string name="reinstall_stores">Najprościej przejść na Google Play lub F-Droid: aplikację instaluje się od nowa tylko raz, a potem aktualizacje przychodzą stamtąd.</string>
-    <string name="reinstall_steps">1. Zapisz kopię zapasową.\n2. Odinstaluj LatentJam.\n3. Zainstaluj go z Google Play, F-Droid lub ponownie z GitHuba.\n4. Zaimportuj kopię w ustawieniach.</string>
-    <string name="reinstall_after">Muzyka zostanie w telefonie. Utwory zostaną przeanalizowane od nowa.</string>
-    <string name="reinstall_backup">Zapisz kopię</string>
-    <string name="reinstall_ok">Rozumiem</string>
-</resources>

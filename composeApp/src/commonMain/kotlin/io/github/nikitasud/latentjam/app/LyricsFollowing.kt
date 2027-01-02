@@ -8,19 +8,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.nikitasud.latentjam.library.tags.LyricLine
+import io.github.nikitasud.latentjam.playback.NowPlaying
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** Build once per lyrics source; position ticks only need a binary search through timed rows. */
-internal class LyricsTimeline(private val lines: List<LyricLine>) {
+internal class LyricsTimeline(val lines: List<LyricLine>) {
     private val timedLines = lines.mapIndexedNotNull { index, line ->
         line.timeMs?.let { it to index }
     }.sortedBy { it.first }
 
-    fun activeIndexAt(positionMs: Long): Int {
+    /** Index in time order of the first cue that has yet to light up, skipping ties together. */
+    private fun nextCue(positionMs: Long): Int {
         val position = positionMs.coerceAtLeast(0L)
         val cue = if (position > Long.MAX_VALUE - LYRICS_LEAD_MS) Long.MAX_VALUE else position + LYRICS_LEAD_MS
         var low = 0
@@ -29,8 +34,15 @@ internal class LyricsTimeline(private val lines: List<LyricLine>) {
             val middle = low + (high - low) / 2
             if (timedLines[middle].first <= cue) low = middle + 1 else high = middle
         }
-        return timedLines.getOrNull(low - 1)?.second ?: -1
+        return low
     }
+
+    fun activeIndexAt(positionMs: Long): Int =
+        timedLines.getOrNull(nextCue(positionMs) - 1)?.second ?: -1
+
+    /** Playback time at the next highlight change, or null when only a seek can change it. */
+    fun nextChangeAfter(positionMs: Long): Long? =
+        timedLines.getOrNull(nextCue(positionMs))?.first?.minus(LYRICS_LEAD_MS)
 
     /**
      * The rows lit at [positionMs]: the active line with every line of its own time, and one unstamped line right
@@ -49,6 +61,34 @@ internal class LyricsTimeline(private val lines: List<LyricLine>) {
         fun unstamped(index: Int) = lines.getOrNull(index)?.let { it.timeMs == null && it.text.isNotBlank() } == true
         if (unstamped(last + 1) && !unstamped(last + 2)) last++
         return first..last
+    }
+}
+
+/**
+ * Between coarse playback updates only a cue can change the highlight. Sleep until that cue,
+ * replacing the pending wait on a seek, pause or fresh position. A late wake skips straight to
+ * the current cue instead of replaying missed ones.
+ */
+internal suspend fun LyricsTimeline.followPlayhead(
+    states: Flow<NowPlaying>,
+    clock: TimeSource = TimeSource.Monotonic,
+    highlight: (IntRange) -> Unit,
+) {
+    states.map { it.positionMs to it.isPlaying }.distinctUntilChanged().collectLatest { (start, playing) ->
+        val anchor = start.coerceAtLeast(0L)
+        val since = clock.markNow()
+        var position = anchor
+        highlight(litAt(position))
+        while (playing) {
+            val next = nextChangeAfter(position) ?: break
+            // A fresh playback sample can arrive just before a cue. Rate-limit only
+            // consecutive timer wakes, and allow for sub-millisecond clock rounding.
+            val minimum = if (position == anchor) 1L else MIN_LYRIC_INTERVAL_MS
+            delay((next - position).coerceAtLeast(minimum))
+            val elapsed = since.elapsedNow().inWholeMilliseconds.coerceAtMost(Long.MAX_VALUE - anchor)
+            position = maxOf(next, anchor + elapsed)
+            highlight(litAt(position))
+        }
     }
 }
 
@@ -93,4 +133,5 @@ internal class LyricsReadingScrolls(private val onScroll: () -> Unit) : NestedSc
 
 /** Lines light up slightly before they are sung. */
 private const val LYRICS_LEAD_MS = 150L
+private const val MIN_LYRIC_INTERVAL_MS = 120L
 private val LYRICS_SCROLL_HOLD = 4.seconds

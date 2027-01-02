@@ -4,8 +4,6 @@
  */
 package io.github.nikitasud.latentjam.app
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorld
@@ -59,8 +57,3 @@ internal class ForYouCurrentTracks {
         return shown
     }
 }
-
-/** [page] as it is shown and played; see [withCurrentTracks]. */
-@Composable
-internal fun rememberCurrentForYou(page: ForYouPage, byId: Map<TrackId, TrackDescriptor>): ForYouPage =
-    remember { ForYouCurrentTracks() }.of(page, byId)

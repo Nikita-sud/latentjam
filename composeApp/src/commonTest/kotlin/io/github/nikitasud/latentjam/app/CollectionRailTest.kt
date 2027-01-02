@@ -38,6 +38,7 @@ internal class CollectionRailTest {
         assertContentEquals(listOf(1, 2), presentation.rail.startIndexes)
         assertEquals(4, presentation.artworkKeys.size)
         assertEquals(null, presentation.artworkKeys.first())
+        assertEquals(ArtworkLoadKey("album:test:2:b2", "cover:b2"), presentation.artworkKeys.last())
     }
 
     @Test
@@ -60,6 +61,53 @@ internal class CollectionRailTest {
         // actions@0, A header@1, A tracks@2..3, B header@4
         assertContentEquals(listOf(1, 4), presentation.rail.startIndexes)
         assertEquals(6, presentation.artworkKeys.size)
+        assertNull(presentation.artworkKeys[1])
+        assertEquals(ArtworkLoadKey("artist:test:1:a2", "cover:a2"), presentation.artworkKeys[3])
+        assertNull(presentation.artworkKeys[4])
+        assertEquals(ArtworkLoadKey("artist:test:2:b", "cover:b"), presentation.artworkKeys[5])
+    }
+
+    @Test
+    fun aSectionRailReadsOnlyTheRequestedCoversEvenWhenTwoHeadersShareALetter() {
+        val reads = mutableListOf<Int>()
+        val tracks = object : AbstractList<TrackDescriptor>() {
+            override val size = 10_000
+            override fun get(index: Int): TrackDescriptor {
+                reads += index
+                return track("$index", "Song", if (index == 5000) null else "cover:$index")
+            }
+        }
+        val selection = CollectionSelection(
+            title = "Artist", subtitle = null, artworkUri = null, tracks = tracks,
+            sections = listOf(
+                CollectionSection("Alpha", tracks.subList(0, 100)),
+                CollectionSection("Amber", tracks.subList(100, 5000)),
+                CollectionSection("Bravo", tracks.subList(5000, 10_000)),
+            ),
+            railMode = CollectionRailMode.SECTION_TITLES,
+            routeId = "artist:many",
+        )
+        val presentation = collectionRailPresentation(selection)
+        assertEquals(listOf(1, 5003), presentation.rail.startIndexes)
+        assertEquals(10_004, presentation.artworkKeys.size)
+        assertNull(presentation.artworkKeys[102])
+        assertEquals(emptyList(), reads)
+        assertNull(presentation.artworkKeys[5004])
+        assertEquals(ArtworkLoadKey("artist:many:9999:9999", "cover:9999"), presentation.artworkKeys.last())
+        assertEquals(listOf(5000, 9999), reads)
+    }
+
+    @Test
+    fun aReleaseOrderStopsCheckingAfterTheFirstUnsortedPair() {
+        val tracks = object : AbstractList<TrackDescriptor>() {
+            override val size = 10_000
+            override fun get(index: Int): TrackDescriptor = when (index) {
+                0 -> track("z", "Zulu")
+                1 -> track("a", "Alpha")
+                else -> error("The rest of the folder cannot restore title order")
+            }
+        }
+        assertEquals(CollectionRailMode.NONE, trackRailModeFor(tracks))
     }
 
     @Test

@@ -230,16 +230,25 @@ internal fun CollectionSelection.filterTracksForCollection(
  * the letters jump about, and a rail that sends "M" to track 2 and "B" to track 9 misleads.
  */
 internal fun trackRailModeFor(tracks: List<TrackDescriptor>): CollectionRailMode {
-    val keys = tracks.map { SongSorting.sortKey(it.title) }
-    val alphabetical = keys.zipWithNext().all { (previous, next) -> SongSorting.followsInTitleOrder(previous, next) }
-    return if (alphabetical) CollectionRailMode.TRACK_TITLES else CollectionRailMode.NONE
+    // Release order usually diverges within the first few songs. Keep just the last key
+    // and stop there, even when a folder contains thousands more tracks.
+    var previous: String? = null
+    for (track in tracks) {
+        val next = SongSorting.sortKey(track.title)
+        if (previous != null && !SongSorting.followsInTitleOrder(previous, next)) return CollectionRailMode.NONE
+        previous = next
+    }
+    return CollectionRailMode.TRACK_TITLES
 }
 
-internal data class CollectionRailPresentation(
+internal class CollectionRailPresentation(
     val rail: RailIndex,
     /** One entry per LazyColumn emission: actions/header rows deliberately carry null. */
     val artworkKeys: List<ArtworkLoadKey?>,
 )
+
+private fun collectionArtworkKey(routeId: String, index: Int, track: TrackDescriptor, uri: String) =
+    ArtworkLoadKey(itemId = "$routeId:$index:${track.id.value}", uri = uri)
 
 internal fun collectionRailPresentation(
     selection: CollectionSelection,
@@ -248,54 +257,34 @@ internal fun collectionRailPresentation(
         return CollectionRailPresentation(RailIndex(emptyList(), emptyList()), emptyList())
     }
 
-    val artworkKeys = buildList<ArtworkLoadKey?> {
-        add(null) // Actions row.
-        val sections = selection.sections
-        if (sections == null) {
-            selection.tracks.forEachIndexed { index, track ->
-                add(track.artworkUri?.let { uri ->
-                    ArtworkLoadKey(
-                        itemId = "${selection.routeId}:$index:${track.id.value}",
-                        uri = uri,
-                    )
-                })
-            }
-        } else {
-            var flatIndex = 0
-            sections.forEach { section ->
-                add(null) // Section header.
-                section.tracks.forEach { track ->
-                    add(track.artworkUri?.let { uri ->
-                        ArtworkLoadKey(
-                            itemId = "${selection.routeId}:$flatIndex:${track.id.value}",
-                            uri = uri,
-                        )
-                    })
-                    flatIndex++
-                }
-            }
+    val sections = selection.sections.orEmpty()
+    val headerIndexes = buildList {
+        var emitted = 1 // Actions row.
+        sections.forEach { section ->
+            add(emitted)
+            emitted += 1 + section.tracks.size
         }
+    }
+    val artworkKeys = RailArtworkKeys(1 + sections.size + selection.tracks.size) { row ->
+        if (row == 0) return@RailArtworkKeys null
+        // A non-header's insertion point is the number of headers before that track.
+        val header = headerIndexes.binarySearch(row)
+        if (header >= 0) return@RailArtworkKeys null
+        val headersBefore = -header - 1
+        val flatIndex = row - 1 - headersBefore
+        val track = selection.tracks[flatIndex]
+        track.artworkUri?.let { uri -> collectionArtworkKey(selection.routeId, flatIndex, track, uri) }
     }
 
     val rail = when (selection.railMode) {
         CollectionRailMode.NONE -> RailIndex(emptyList(), emptyList())
         CollectionRailMode.TRACK_TITLES -> {
-            val direct = railIndexOf(selection.tracks.map { it.title })
+            val direct = railIndexOf(selection.tracks) { it.title }
             direct.copy(startIndexes = direct.startIndexes.map { it + 1 })
         }
         CollectionRailMode.SECTION_TITLES -> {
-            val sections = selection.sections.orEmpty()
-            val headerIndexes = buildList {
-                var emitted = 1 // Actions row.
-                sections.forEach { section ->
-                    add(emitted)
-                    emitted += 1 + section.tracks.size
-                }
-            }
-            val direct = railIndexOf(sections.map { it.railTitle })
-            direct.copy(
-                startIndexes = direct.startIndexes.mapNotNull(headerIndexes::getOrNull),
-            )
+            val direct = railIndexOf(sections) { it.railTitle }
+            direct.copy(startIndexes = direct.startIndexes.map { headerIndexes[it] })
         }
     }
     return CollectionRailPresentation(rail = rail, artworkKeys = artworkKeys)
@@ -408,7 +397,9 @@ internal fun CollectionDetailScreen(
                 targetState = SelectionBarPresentation(
                     selecting = selectionMode,
                     count = selectedTrackIds.size,
-                    allSelected = selection.tracks.all { it.id in selectedTrackIds },
+                    allSelected = selectionMode && remember(selection.tracks, selectedTrackIds) {
+                        selection.tracks.all { it.id in selectedTrackIds }
+                    },
                     commands = selectionCommands,
                 ),
                 contentKey = { it.selecting },
@@ -531,6 +522,11 @@ internal fun CollectionDetailScreen(
 
             val groupPage = remember(selection, genreActions) { GenreGroupPage.of(selection, genreActions) }
             val shownGroups = groupPage?.shown
+            // Only flat lists use track ids as keys. The scrub preview shares this result.
+            val repeatedIds = shownGroups == null && selection.sections == null && remember(selection.tracks) {
+                val seen = HashSet<String>()
+                selection.tracks.any { !seen.add(it.id.value) }
+            }
             val railPresentation = remember(
                 selection.routeId,
                 selection.tracks,
@@ -540,7 +536,6 @@ internal fun CollectionDetailScreen(
             ) {
                 shownGroups?.let(selection::genreGroupsRail) ?: collectionRailPresentation(selection)
             }
-            val railCatalogKey = remember(railPresentation) { Any() }
             val listContentPadding = PaddingValues(bottom = bottomInset)
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if ((shownGroups != null || selection.railMode != CollectionRailMode.NONE) &&
@@ -548,13 +543,14 @@ internal fun CollectionDetailScreen(
                 ) {
                     ListWithRail(
                         rail = railPresentation.rail,
-                        catalogKey = railCatalogKey,
+                        catalogKey = railPresentation,
                         artworkKeys = railPresentation.artworkKeys,
                         contentPadding = listContentPadding,
                         listState = listState,
                         // This screen is a full-bleed Surface, not the tab panel.
                     ) { railPadding, shownListState, artworkReporter, isPreview ->
                         CollectionTrackLazyColumn(
+                            repeatedIds = repeatedIds,
                             artworkModifier = if (isPreview) Modifier else artworkModifier,
                             onChangeCover = if (!isPreview && !coverEditBusy) onChangeCover else null,
                             selection = selection,
@@ -585,6 +581,7 @@ internal fun CollectionDetailScreen(
                     }
                 } else {
                     CollectionTrackLazyColumn(
+                        repeatedIds = repeatedIds,
                         artworkModifier = artworkModifier,
                         modifier = Modifier.fadingListTop { listState.canScrollBackward },
                         onMoveTrack = reorder.move.takeIf { canReorder },
@@ -641,8 +638,8 @@ private fun CollectionHero(
     onRemoveUnavailable: (() -> Unit)? = null,
     groupPage: GenreGroupPage? = null,
 ) {
-    val albumYear = remember(selection.tracks) { albumYearLabel(selection.tracks) }
     val metadata = if (selection.isAlbumPage) {
+        val albumYear = remember(selection.tracks) { albumYearLabel(selection.tracks) }
         joinBidiWrapped(listOfNotNull(selection.subtitle, albumYear,
             pluralStringResource(Res.plurals.count_tracks, selection.tracks.size, selection.tracks.size)))
     } else if (selection.routeId.startsWith(FOLDER_ROUTE_PREFIX)) {
@@ -819,6 +816,7 @@ private fun UnavailableEntriesNotice(count: Int, onRemove: (() -> Unit)?) {
 
 @Composable
 private fun CollectionTrackLazyColumn(
+    repeatedIds: Boolean,
     selection: CollectionSelection,
     artworkModifier: Modifier,
     listState: LazyListState,
@@ -852,7 +850,6 @@ private fun CollectionTrackLazyColumn(
     val unknownTitle = stringResource(Res.string.track_untitled)
     val unknownArtist = stringResource(Res.string.track_unknown_artist)
     val identity = remember(selection.routeId, selection.tracks, selection.trackSort) { Any() }
-    val repeatedIds = remember(selection.tracks) { selection.tracks.map { it.id }.toSet().size != selection.tracks.size }
     ReorderableLazyList(
         identity = identity,
         canReorder = onMoveTrack != null && !isPreview && !selectionMode,
@@ -916,13 +913,8 @@ private fun CollectionTrackLazyColumn(
             itemsIndexed(
                 selection.tracks,
                 key = { index, track -> if (repeatedIds) "track:$index:${track.id.value}" else "track:${track.id.value}" },
+                contentType = { _, _ -> "track" },
             ) { index, track ->
-                val artworkKey = track.artworkUri?.let { uri ->
-                    ArtworkLoadKey(
-                        itemId = "${selection.routeId}:$index:${track.id.value}",
-                        uri = uri,
-                    )
-                }
                 Box(
                     modifier = (if (!isPreview && !repeatedIds) {
                         Modifier.animateItem(
@@ -971,11 +963,7 @@ private fun CollectionTrackLazyColumn(
                             currentTrackPlaying = currentTrackPlaying,
                             currentAccent = currentAccent,
                             onArtworkLoadStateChanged = artworkReporter?.let { report ->
-                                artworkKey?.let { expectedKey ->
-                                    { requestUri, state ->
-                                        report(expectedKey.copy(uri = requestUri), state)
-                                    }
-                                }
+                                { uri, state -> report(collectionArtworkKey(selection.routeId, index, track, uri), state) }
                             },
                             onToggleSelection = onToggleSelection,
                             onStartSelection = onStartSelection,
@@ -989,7 +977,7 @@ private fun CollectionTrackLazyColumn(
             var base = 0
             sections.forEachIndexed { sectionIndex, section ->
                 val sectionBase = base
-                item(key = "section-$sectionIndex") {
+                item(key = "section-$sectionIndex", contentType = "section") {
                     Text(
                         text = section.title,
                         style = MaterialTheme.typography.titleSmall.metadata(),
@@ -1005,14 +993,9 @@ private fun CollectionTrackLazyColumn(
                 itemsIndexed(
                     section.tracks,
                     key = { _, track -> "$sectionIndex:${track.id.value}" },
+                    contentType = { _, _ -> "track" },
                 ) { indexInSection, track ->
                     val flatIndex = sectionBase + indexInSection
-                    val artworkKey = track.artworkUri?.let { uri ->
-                        ArtworkLoadKey(
-                            itemId = "${selection.routeId}:$flatIndex:${track.id.value}",
-                            uri = uri,
-                        )
-                    }
                     Box(
                         modifier = if (!isPreview) {
                             Modifier.animateItem(
@@ -1061,18 +1044,14 @@ private fun CollectionTrackLazyColumn(
                             CollectionTrackRow(
                                 track = track,
                                 flatIndex = flatIndex,
-                                    selection = selection,
+                                selection = selection,
                                 selectionMode = selectionMode,
                                 selectedTrackIds = selectedTrackIds,
                                 currentTrackId = currentTrackId,
                                 currentTrackPlaying = currentTrackPlaying,
                                 currentAccent = currentAccent,
                                 onArtworkLoadStateChanged = artworkReporter?.let { report ->
-                                    artworkKey?.let { expectedKey ->
-                                        { requestUri, state ->
-                                            report(expectedKey.copy(uri = requestUri), state)
-                                        }
-                                    }
+                                    { uri, state -> report(collectionArtworkKey(selection.routeId, flatIndex, track, uri), state) }
                                 },
                                 onToggleSelection = onToggleSelection,
                                 onStartSelection = onStartSelection,
@@ -1108,25 +1087,29 @@ private fun CollectionTrackRow(
     modifier: Modifier = Modifier,
     onMoveTrack: ((Int, Int) -> Unit)? = null,
 ) {
-    val title = track.title ?: stringResource(Res.string.track_untitled)
-    val moveUp = stringResource(Res.string.settings_page_move_up, title)
-    val moveDown = stringResource(Res.string.settings_page_move_down, title)
     // iOS retains native custom-action objects on a moved keyed lazy row. Recreate the
     // row's semantics when its position changes so both action labels and handlers update.
-    androidx.compose.runtime.key(flatIndex) {
-    TrackRow(
-        modifier = modifier.semantics {
+    val rowModifier = if (onMoveTrack == null) modifier else {
+        val title = track.title ?: stringResource(Res.string.track_untitled)
+        val moveUp = stringResource(Res.string.settings_page_move_up, title)
+        val moveDown = stringResource(Res.string.settings_page_move_down, title)
+        modifier.semantics {
             customActions = buildList {
-                if (onMoveTrack != null && flatIndex > 0) {
+                if (flatIndex > 0) {
                     add(CustomAccessibilityAction(moveUp) { onMoveTrack(flatIndex, flatIndex - 1); true })
                 }
-                if (onMoveTrack != null && flatIndex < selection.tracks.lastIndex) {
+                if (flatIndex < selection.tracks.lastIndex) {
                     add(CustomAccessibilityAction(moveDown) { onMoveTrack(flatIndex, flatIndex + 1); true })
                 }
             }
-        },
+        }
+    }
+    androidx.compose.runtime.key(flatIndex) {
+    TrackRow(
+        modifier = rowModifier,
         trailingContent = if (onMoveTrack != null) {
             {
+                val title = track.title ?: stringResource(Res.string.track_untitled)
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.DragHandle,
                         contentDescription = stringResource(Res.string.playlist_reorder_track, title),

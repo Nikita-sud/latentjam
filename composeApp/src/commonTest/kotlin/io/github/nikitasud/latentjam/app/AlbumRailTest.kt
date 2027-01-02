@@ -58,6 +58,23 @@ internal class AlbumRailTest {
     }
 
     @Test
+    fun artworkLookupMatchesGridWithHeadersAndMissingCovers() {
+        val sections = albumRailSections(listOf(
+            album("b", "Bear").copy(artworkUri = "cover2"),
+            album("a", "Apple").copy(artworkUri = "cover1"),
+            album("c", "Bee"),
+            album("d", "Zebra").copy(artworkUri = "cover4"),
+        ))
+        val rail = RailIndex(sections.map { it.bucket }, sections.map { it.emitStartIndex })
+        assertEquals(
+            listOf(null, ArtworkLoadKey("album:a", "cover1"), null, ArtworkLoadKey("album:b", "cover2"),
+                null, null, ArtworkLoadKey("album:d", "cover4")),
+            albumRailArtworkKeys(sections, rail),
+        )
+        assertEquals(emptyList(), albumRailArtworkKeys(sections, RailIndex(emptyList(), emptyList())))
+    }
+
+    @Test
     fun theRailFollowsTheChosenSort() {
         val albums = listOf(
             album("a", "Alpha", artist = "Zed", year = 1990),

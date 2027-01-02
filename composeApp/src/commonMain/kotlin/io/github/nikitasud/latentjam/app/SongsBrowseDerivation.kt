@@ -4,9 +4,13 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.SongSort
 import io.github.nikitasud.latentjam.library.SongSorting
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
+import io.github.nikitasud.latentjam.smart.TrackId
+import io.github.nikitasud.latentjam.smart.associateById
+import io.github.nikitasud.latentjam.smart.idList
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineDispatcher
@@ -14,6 +18,45 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** Prepared once with the catalog. Changing the sort or playing track doesn't rebuild either lookup. */
+internal class CatalogIndex(private val source: LibraryCatalog, private val order: GroupSortOrders) {
+    val ids = source.songs.idList()
+    val byId = source.songs.associateById()
+    private val prepared = GroupBrowse(source.inGroupOrder(order))
+
+    /** The worker already handled the initial sort. A later direction change affects only its rail. */
+    fun groups(requested: GroupSortOrders): GroupBrowse =
+        if (requested == order) prepared else GroupBrowse(source.inGroupOrder(requested), prepared)
+}
+
+/** Retain the names and bucket boundaries together, even while the pager drops the list. */
+internal class GroupRail(val names: List<String?>) {
+    val index = railIndexOf(names)
+}
+
+internal class GroupBrowse(val catalog: LibraryCatalog, previous: GroupBrowse? = null) {
+    val artists: GroupRail = previous?.artists?.takeIf { previous.catalog.artists === catalog.artists }
+        ?: GroupRail(catalog.artists.map { it.name })
+    val genres: GroupRail = previous?.genres?.takeIf { previous.catalog.genres === catalog.genres }
+        ?: GroupRail(catalog.genres.map { it.name })
+    val folders: GroupRail = previous?.folders?.takeIf { previous.catalog.folders === catalog.folders }
+        ?: GroupRail(catalog.folders.map { it.name })
+}
+
+/** Progress reports for an indexing pass share its immutable IDs. Compare only on a new snapshot. */
+internal class LibraryIdMatch(private val expected: List<TrackId>) {
+    private var previous: List<TrackId>? = null
+    private var matches = false
+
+    fun accepts(ids: List<TrackId>): Boolean {
+        if (previous !== ids) {
+            matches = ids == expected
+            previous = ids
+        }
+        return matches
+    }
+}
 
 /** One publication owns the rows, queue and rail; a pending sort never mixes their orders. */
 internal class SongsBrowseDerivation private constructor(

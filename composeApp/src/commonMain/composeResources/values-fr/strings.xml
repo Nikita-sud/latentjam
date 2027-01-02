@@ -185,9 +185,10 @@
     <!-- ============================================================= search -->
     <string name="search_by_text">Par texte</string>
     <string name="search_by_sound">Par son</string>
-    <string name="search_sound_placeholder">Décris un son ou une ambiance</string>
-    <string name="search_sound_hint">Essaie « piano doux » ou « orchestre épique »</string>
+    <string name="search_sound_placeholder">Décrivez un son ou une ambiance</string>
+    <string name="search_sound_hint">Essayez « piano doux » ou « orchestre épique »</string>
     <string name="search_sound_unavailable">La recherche par son nécessite des titres analysés par SMART.</string>
+    <string name="search_sound_failed">La recherche par son n’a pas fonctionné cette fois.</string>
     <string name="search_placeholder">Titre, artiste ou paroles</string>
     <string name="cd_close_search">Fermer la recherche</string>
     <string name="cd_clear_query">Effacer le texte de recherche</string>
@@ -595,11 +596,11 @@
     <string name="settings_licenses">Licences open source</string>
     <string name="settings_licenses_body">Mentions concernant LatentJam, les modèles intégrés et les logiciels tiers</string>
     <string name="settings_license_models">Modèles audio et SMART</string>
-    <string name="settings_license_models_body">Les poids audio MobileNetV4 produits par LatentJam sont sous licence Apache-2.0. Le modèle élève utilise timm (Apache-2.0) et a été distillé à partir d’EfficientAT (MIT, copyright © 2022 Florian Schmid).</string>
+    <string name="settings_license_models_body">Les poids audio MobileNetV4 produits par LatentJam sont sous licence Apache-2.0. L’entraînement a utilisé timm (Apache-2.0) et les sorties d’EfficientAT MN10 (code sous licence MIT, © 2022 Florian Schmid), de Meta PE-AV Large et de LAION CLAP2-L (tous deux sous Apache-2.0).</string>
     <string name="settings_license_text_model">Modèle de texte</string>
     <string name="settings_license_text_model_body">L’encodeur de texte intégré et son vocabulaire ont été entraînés par LatentJam pour reproduire sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0) et sont sous licence Apache-2.0.</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">L’inférence des modèles sur l’appareil utilise Microsoft ONNX Runtime sous licence MIT. Copyright © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">L’application exécute les modèles sur l’appareil avec lj-infer, sous licence Apache 2.0. ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz et Wikidata</string>
     <string name="settings_license_aliases_body">Les données intégrées de recherche d’alias d’artistes sont dérivées de MusicBrainz et Wikidata et fournies sous CC0.</string>
     <string name="settings_license_libraries">Bibliothèques tierces</string>

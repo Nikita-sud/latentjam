@@ -160,7 +160,7 @@ fun ForYouTab(
     // to the tab must not rewrite the file for a card the listener has already been shown today.
     val reported = remember { mutableSetOf<ForYouImpression>() }
     PullToRefreshBox(
-        isRefreshing = isRefreshing,
+        isRefreshing = isRefreshing && !LocalEndlessMotionHeld.current.value,
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -173,7 +173,9 @@ fun ForYouTab(
                 // nothing; shown while loading it told listeners with years of history to "play a
                 // few tracks". A failed read leaves the space blank — the snackbar explains it.
                 when {
-                    isLoading -> AppSpinner(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                    isLoading -> if (!LocalEndlessMotionHeld.current.value) {
+                        AppSpinner(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                    }
                     loadFailed -> Unit
                     else -> Text(
                         text = stringResource(Res.string.foryou_empty),
@@ -379,6 +381,8 @@ private fun ObserveTopTrack(
     onShown: State<(ForYouImpression) -> Unit>,
     epochDay: State<() -> Long>,
 ) {
+    // A neighbouring page can be measured in full without ever being shown.
+    if (LocalEndlessMotionHeld.current.value) return
     LaunchedEffect(id, key, section, listState) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -415,6 +419,8 @@ private fun ObserveShownCards(
     onShown: State<(ForYouImpression) -> Unit>,
     epochDay: State<() -> Long>,
 ) {
+    // A neighbouring page can be measured in full without ever being shown.
+    if (LocalEndlessMotionHeld.current.value) return
     LaunchedEffect(rowState, columnState, sectionKey) {
         snapshotFlow {
             // The row lays out its first cards as soon as its section is composed, which the column does for a

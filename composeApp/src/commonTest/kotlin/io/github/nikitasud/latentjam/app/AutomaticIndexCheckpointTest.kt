@@ -71,6 +71,13 @@ class AutomaticIndexCheckpointTest {
     }
 
     @Test
+    fun `the metadata step rests as long as it worked and no longer than the audio pass`() {
+        assertEquals(1L, metadataPauseMs(0L))
+        assertEquals(6L, metadataPauseMs(6L))
+        assertEquals(AUTOMATIC_INDEX_YIELD_MS, metadataPauseMs(400L))
+    }
+
+    @Test
     fun `completion flush persists the short final window`() = runTest {
         val cadence = AutomaticIndexCheckpointCadence(tracksPerCheckpoint = 32)
         var processed = 0

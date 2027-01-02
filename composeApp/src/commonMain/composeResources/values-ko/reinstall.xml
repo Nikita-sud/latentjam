@@ -1,9 +1,0 @@
-<resources>
-    <string name="reinstall_title">곧 LatentJam을 다시 설치해야 합니다</string>
-    <string name="reinstall_why">GitHub의 LatentJam 1.0.0은 새 키로 서명되므로 Android에서 이 버전 위에 설치할 수 없습니다.</string>
-    <string name="reinstall_stores">가장 쉬운 방법은 Google Play나 F-Droid로 옮기는 것입니다. 한 번만 다시 설치하면 이후 업데이트는 그곳에서 받습니다.</string>
-    <string name="reinstall_steps">1. 백업을 저장하세요.\n2. LatentJam을 제거하세요.\n3. Google Play, F-Droid 또는 다시 GitHub에서 설치하세요.\n4. 설정에서 백업을 가져오세요.</string>
-    <string name="reinstall_after">음악은 휴대전화에 그대로 남습니다. 곡 분석은 다시 진행됩니다.</string>
-    <string name="reinstall_backup">백업 저장</string>
-    <string name="reinstall_ok">확인</string>
-</resources>

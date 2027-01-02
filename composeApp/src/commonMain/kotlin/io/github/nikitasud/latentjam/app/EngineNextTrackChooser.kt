@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.history.ListenEvent
 import io.github.nikitasud.latentjam.history.ListeningHistory
 import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.history.recentListens
@@ -292,7 +293,8 @@ internal suspend fun smartHistoryFor(
     // This can project up to 10k persisted events. Queue top-up is launched by the playback
     // controller's main-thread scope, so doing the copy/map before the engine's own dispatcher is
     // entered made a track transition capable of consuming a UI frame on a large history log.
-    val observed = history.recentListens(SMART_HISTORY_LIMIT).asReversed().map { event ->
+    val wall = clock()
+    val observed = inTimeOrder(history.recentListens(SMART_HISTORY_LIMIT).asReversed(), wall).map { event ->
         val fraction = event.trackDurationMs
             ?.takeIf { it > 0 }
             ?.let { (event.playedMs.toDouble() / it).toFloat().coerceIn(0f, 1f) }
@@ -311,7 +313,7 @@ internal suspend fun smartHistoryFor(
     }
     // The history recorder emits only when playback leaves a track. Queue planning happens while
     // [current] is still playing, so add it as the latest positive intent explicitly.
-    val now = maxOf(clock(), (observed.lastOrNull()?.startedAtMs ?: Long.MIN_VALUE) + 1)
+    val now = maxOf(wall, (observed.lastOrNull()?.startedAtMs ?: Long.MIN_VALUE) + 1)
     observed + SmartHistoryEvent(
         trackId = current.id,
         startedAtMs = now,
@@ -319,6 +321,18 @@ internal suspend fun smartHistoryFor(
         completed = true,
         skipped = false,
     )
+}
+
+/**
+ * The log is in the order listens were written, which a phone clock that was wrong for a while, or a listen recovered
+ * after a crash, leaves out of start order. The session evidence reads nothing from such a history, so one old entry
+ * would switch it off for thousands of listens. A few listens dated after now are left out: sorted last, they would
+ * pass for the present. When most of the log lies after now, it is the clock now that is wrong, and nothing is dropped.
+ */
+internal fun inTimeOrder(log: List<ListenEvent>, now: Long): List<ListenEvent> {
+    if (log.size < 2 || (1 until log.size).all { log[it - 1].startedAtMs <= log[it].startedAtMs }) return log
+    val past = log.filter { it.startedAtMs <= now }
+    return (if (past.size * 2 > log.size) past else log).sortedBy { it.startedAtMs }
 }
 
 private const val SMART_HISTORY_LIMIT = 10_000

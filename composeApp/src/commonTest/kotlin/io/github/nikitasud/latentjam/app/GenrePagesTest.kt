@@ -127,8 +127,14 @@ internal class GenrePagesTest {
     @Test
     fun aFreshCoverReachesTheRows() {
         val fresh = library.associate { it.id to it.copy(artworkUri = "cover:${it.id.value}") }
-        val rows = genrePage("Rock").withFreshTracks(fresh).genreGroups()!!
+        val page = genrePage("Rock").withFreshTracks(fresh)
+        val rows = page.genreGroups()!!
         assertTrue(rows.all { row -> row.tracks.all { it.artworkUri == "cover:${it.id.value}" } })
+        val keys = page.genreGroupsRail(rows).artworkKeys
+        assertNull(keys.first())
+        rows.forEachIndexed { index, row ->
+            assertEquals(ArtworkLoadKey(row.place.route, "cover:${row.tracks.first().id.value}"), keys[index + 1])
+        }
     }
 
     @Test

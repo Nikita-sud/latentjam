@@ -49,6 +49,32 @@ class MapLensesTest {
     }
 
     @Test
+    fun `dense viewport preserves the three paint passes through pans and selection changes`() {
+        val dots = List(10_000) { i ->
+            dot(region = i % 7 - 1).copy(
+                x = if (i == 66) Float.NaN else (i * 73 % 100) / 100f,
+                y = if (i == 129) Float.POSITIVE_INFINITY else (i / 100) / 100f,
+            )
+        }
+        val index = MapDotIndex(dots)
+        for (zoom in listOf(1f, 1.5f, 3f, 6f)) {
+            for (fraction in listOf(0f, 0.43f, 1f)) {
+                val panX = 800f * (1f - zoom) * fraction
+                val panY = 600f * (1f - zoom) * fraction
+                val candidates = index.visibleIndices(800f, 600f, zoom, panX, panY, 10f)
+                assertFalse(66 in candidates || 129 in candidates)
+                for ((lens, region) in listOf(MapLens.WORLDS to 0, MapLens.WORLDS to 3, MapLens.PLAYS to 3)) {
+                    val layers = MapDotLayers(dots, lens, region)
+                    val expected = candidates.sortedBy { MapLenses.layer(lens, dots[it], region) }.toIntArray()
+                    val painted = index.visibleIndices(800f, 600f, zoom, panX, panY, 10f, layers)
+                    assertContentEquals(expected, painted)
+                    assertSame(painted, index.visibleIndices(800f, 600f, zoom, panX, panY, 10f, layers))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `spatial index includes circle fringes crossing viewport and cell edges at every zoom`() {
         val dots = (0 until 4000).map { i ->
             dot().copy(x = (i % 100 + 0.5f) / 100f, y = (i / 100 + 0.5f) / 40f)

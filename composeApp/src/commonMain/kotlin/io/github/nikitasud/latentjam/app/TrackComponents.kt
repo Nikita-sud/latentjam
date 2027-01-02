@@ -6,6 +6,7 @@ package io.github.nikitasud.latentjam.app
 
 import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -60,6 +62,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -70,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,18 +100,16 @@ internal fun Artwork(
     modifier: Modifier = Modifier,
     onLoadStateChanged: ((requestUri: String, state: ArtworkLoadState) -> Unit)? = null,
 ) {
+    // A thumbnail arriving during a fling only invalidates drawing. Adding or removing a
+    // placeholder child would recompose and remeasure the box for every completed request.
+    var covered by remember(uri) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(cornerRadius.corner()))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .coverBackground { covered },
         contentAlignment = Alignment.Center,
     ) {
-        // The placeholder is only the fallback: drawing it under a loaded cover cost every
-        // scrolled row work nobody sees, about 1 ms of each frame's render thread on a Galaxy S24
-        // Ultra when it was a vector icon (#18).
-        var covered by remember(uri) { mutableStateOf(false) }
-        if (!covered) CoverPlaceholder(Modifier.matchParentSize())
         // Scrolling-list artwork stays direct: animating the URI can fade to an AsyncImage that is
         // still loading, producing a blank frame followed by a bitmap pop. Player handoffs retain
         // their old composed content and animate at the player level instead.
@@ -226,11 +228,6 @@ internal fun TrackRow(
     } else {
         null
     }
-    var lastSelectionValue by remember { mutableStateOf(selectionState ?: false) }
-    val shownSelectionValue = selectionState ?: lastSelectionValue
-    SideEffect {
-        selectionState?.let { lastSelectionValue = it }
-    }
     Row(
         modifier = modifier
             .testTag("latentjam_track_row")
@@ -263,8 +260,12 @@ internal fun TrackRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        AnimatedVisibility(
-            visible = selectionState != null,
+        // A new row during a fling needs no checkbox transition. Keep the transition
+        // through the exit, including when selection is cancelled halfway through entry.
+        val check = remember { MutableTransitionState(selectionState != null) }
+        check.targetState = selectionState != null
+        if (check.currentState || !check.isIdle) AnimatedVisibility(
+            visibleState = check,
             enter = if (reduceMotion) {
                 fadeIn(tween(Motion.REDUCED_MS))
             } else {
@@ -278,68 +279,56 @@ internal fun TrackRow(
                     shrinkHorizontally(tween(Motion.REPLACE_MS))
             },
         ) {
+            var lastSelectionValue by remember { mutableStateOf(selectionState ?: false) }
+            val shownSelectionValue = selectionState ?: lastSelectionValue
+            if (selectionState != null) SideEffect { lastSelectionValue = selectionState }
             // The tick itself pops when toggled; the container above handles mode enter/exit.
             AnimatedContent(
                 targetState = shownSelectionValue,
                 transitionSpec = { motionIconTransform(reduceMotion) },
                 label = "row-check",
             ) { checked ->
-            Icon(
-                imageVector = if (checked) {
-                    Icons.Rounded.CheckCircle
-                } else {
-                    Icons.Rounded.RadioButtonUnchecked
-                },
-                contentDescription = null,
-                tint = if (checked) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(28.dp),
-            )
+                Icon(
+                    imageVector = if (checked) {
+                        Icons.Rounded.CheckCircle
+                    } else {
+                        Icons.Rounded.RadioButtonUnchecked
+                    },
+                    contentDescription = null,
+                    tint = if (checked) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(28.dp),
+                )
             }
         }
         Artwork(
-            uri = track.artworkUri,
+            // Android's compact descriptor rebuilds the versioned URI whenever it is read.
+            uri = remember(track) { track.artworkUri },
             size = 48.dp,
             onLoadStateChanged = onArtworkLoadStateChanged,
         )
         Column(modifier = Modifier.weight(1f)) {
-            // Research-standard result emphasis: BOLD the matched term (the convention search
-            // UIs settled on), plus a step up in tone so the emphasis survives bold-ish fonts.
-            val highlight = SpanStyle(
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
             val title = track.title ?: stringResource(Res.string.track_untitled)
             val secondary = secondaryText ?: track.artist ?: stringResource(Res.string.track_unknown_artist)
-            AnimatedTrackTitle(
-                text = remember(title, highlightQuery, highlight) {
-                    emphasized(title, highlightQuery, highlight)
-                },
-                targetColor = if (isCurrent) accent else MaterialTheme.colorScheme.onSurface,
-                reduceMotion = reduceMotion,
+            val titleColor by animateColorAsState(
+                targetValue = if (isCurrent) accent else MaterialTheme.colorScheme.onSurface,
+                animationSpec = tween(if (reduceMotion) Motion.REDUCED_MS else Motion.APPEAR_MS),
+                label = "track-title-color",
             )
-            Text(
-                text = remember(secondary, highlightQuery, highlight) {
-                    emphasized(secondary, highlightQuery, highlight)
-                },
-                style = MaterialTheme.typography.bodySmall.metadata(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
+            TrackLabel(title, highlightQuery, MaterialTheme.typography.bodyLarge, color = { titleColor })
+            TrackLabel(secondary, highlightQuery, MaterialTheme.typography.bodySmall, color = { secondaryColor })
             lyricSnippet?.let { snippet ->
-                Text(
-                    text = remember(snippet, highlightQuery, highlight) {
-                        emphasized(snippet, highlightQuery, highlight)
-                    },
-                    style = MaterialTheme.typography.bodyMedium.metadata(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                TrackLabel(
+                    text = snippet,
+                    query = highlightQuery,
+                    base = MaterialTheme.typography.bodyMedium,
+                    color = { secondaryColor },
                     modifier = Modifier.padding(top = 4.dp),
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -349,7 +338,7 @@ internal fun TrackRow(
         if (showDuration) {
             track.durationMs?.let { duration ->
                 Text(
-                    text = formatDuration(duration),
+                    text = remember(duration) { formatDuration(duration) },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -385,25 +374,27 @@ internal fun TrackRow(
 internal fun marksNowPlaying(isCurrent: Boolean, selectionState: Boolean?): Boolean =
     isCurrent && selectionState == null
 
-/** Color motion only recomposes this label, leaving artwork, gestures and search matching idle. */
+/** Ordinary rows use plain text. Only a search needs spans, and animated ink is read at draw time. */
 @Composable
-private fun AnimatedTrackTitle(text: AnnotatedString, targetColor: Color, reduceMotion: Boolean) {
-    val color by animateColorAsState(
-        targetValue = targetColor,
-        animationSpec = tween(if (reduceMotion) Motion.REDUCED_MS else Motion.APPEAR_MS),
-        label = "track-title-color",
-    )
-    // The colour animates through composition; keep the style copy out of those frames.
-    val base = MaterialTheme.typography.bodyLarge
+private fun TrackLabel(
+    text: String,
+    query: String?,
+    base: TextStyle,
+    color: ColorProducer,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
+) {
     val layoutDirection = LocalLayoutDirection.current
     val style = remember(base, layoutDirection) { base.forMetadata(layoutDirection) }
-    Text(
-        text = text,
-        style = style,
-        color = color,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    if (query.isNullOrBlank()) {
+        BasicText(text, modifier, style, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    } else {
+        val primary = MaterialTheme.colorScheme.primary
+        val highlighted = remember(text, query, primary) {
+            emphasized(text, query, SpanStyle(fontWeight = FontWeight.Bold, color = primary))
+        }
+        BasicText(highlighted, modifier, style, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** "3:07", and from an hour on "2:05:07": a long mix read "125:07" here while the widget showed its hours. */
@@ -475,15 +466,14 @@ private val BAR_PHASES_MS = listOf(0, 140, 280)
 /** A believable frozen pose: unequal heights read as "stopped mid-song", not as a glyph. */
 private val PAUSED_BAR_FRACTIONS = listOf(0.55f, 0.3f, 0.75f)
 
-/** The text with every folded occurrence of [query] wearing [style]; plain when none. */
+/** The text with every folded occurrence of the nonblank [query] wearing [style]. */
 private fun emphasized(
     text: String,
-    query: String?,
+    query: String,
     style: SpanStyle,
 ): AnnotatedString = buildAnnotatedString {
     append(text)
-    val needle = query?.trim()?.takeIf { it.isNotEmpty() } ?: return@buildAnnotatedString
-    for (range in searchHighlightRanges(text, needle)) {
+    for (range in searchHighlightRanges(text, query.trim())) {
         addStyle(style, range.first, range.last + 1)
     }
 }

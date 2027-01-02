@@ -145,7 +145,7 @@
     </plurals>
 
     <string name="map_headline_worlds">Карта ділить %1$s на %2$s. Торкніться будь-якої, щоб почути, що всередині.</string>
-    <string name="map_headline_worlds_partial">На карті %2$s · %3$s. У групах — %1$d.</string>
+    <string name="map_headline_worlds_partial">На карті %2$s · %3$s. В областях — %1$d.</string>
     <string name="map_headline_plays">В областях карти половина прослуховувань припадає на %1$s — %2$d\u0025 треків.</string>
     <string name="map_headline_never_played">В областях карти %2$s; ще не слухали: %1$d. Область «%3$s» не прослухана на %4$d\u0025.</string>
     <string name="map_headline_skips">Найчастіше ви кидаєте треки тут: «%1$s» — %2$d\u0025 запусків.</string>
@@ -165,8 +165,8 @@
     <string name="map_empty_too_large">У вашій бібліотеці %1$s — це більше, ніж %2$s, які карта може показати зараз.</string>
 
     <string name="map_legend_selected">вибрана область</string>
-    <string name="map_legend_rest">інші групи</string>
-    <string name="map_legend_outside">поза групами</string>
+    <string name="map_legend_rest">інші області</string>
+    <string name="map_legend_outside">поза областями</string>
     <string name="map_dot_outside_hint">Найближча область: %1$s</string>
     <string name="map_legend_never">жодного разу не слухали</string>
     <string name="map_legend_played">слухали принаймні раз</string>
@@ -191,9 +191,10 @@
     <!-- ============================================================= search -->
     <string name="search_by_text">За текстом</string>
     <string name="search_by_sound">За звучанням</string>
-    <string name="search_sound_placeholder">Опиши звучання або настрій</string>
-    <string name="search_sound_hint">Спробуй «ніжне фортепіано» або «епічний оркестр»</string>
+    <string name="search_sound_placeholder">Опишіть звучання або настрій</string>
+    <string name="search_sound_hint">Спробуйте «ніжне фортепіано» або «епічний оркестр»</string>
     <string name="search_sound_unavailable">Для пошуку за звучанням потрібні треки, які проаналізував SMART.</string>
+    <string name="search_sound_failed">Цього разу пошук за звучанням не спрацював.</string>
     <string name="search_placeholder">Трек, автор або слова</string>
     <string name="cd_close_search">Закрити пошук</string>
     <string name="cd_clear_query">Очистити запит</string>
@@ -631,11 +632,11 @@
     <string name="settings_licenses">Ліцензії відкритого ПЗ</string>
     <string name="settings_licenses_body">Відомості про LatentJam, вбудовані моделі та стороннє ПЗ</string>
     <string name="settings_license_models">Аудіомодель і моделі SMART</string>
-    <string name="settings_license_models_body">Створені LatentJam ваги аудіомоделі MobileNetV4 поширюються за Apache-2.0. Студент використовує timm (Apache-2.0) і дистильований з EfficientAT (MIT, copyright © 2022 Florian Schmid).</string>
+    <string name="settings_license_models_body">Створені LatentJam ваги аудіомоделі MobileNetV4 поширюються за Apache-2.0. Для навчання використано timm (Apache-2.0) і вихідні дані моделей EfficientAT MN10 (код за ліцензією MIT, © 2022 Florian Schmid), Meta PE-AV Large та LAION CLAP2-L (обидві за ліцензією Apache-2.0).</string>
     <string name="settings_license_text_model">Текстова модель</string>
     <string name="settings_license_text_model_body">Вбудований текстовий кодувальник і його словник навчені LatentJam відтворювати sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0) і поширюються за Apache-2.0.</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">Для виконання моделей на пристрої використовується Microsoft ONNX Runtime за ліцензією MIT. Copyright © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">Застосунок запускає моделі на пристрої за допомогою рушія lj-infer під ліцензією Apache 2.0. ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz і Wikidata</string>
     <string name="settings_license_aliases_body">Вбудовані дані пошуку за псевдонімами виконавців отримано з MusicBrainz і Wikidata і надано за CC0.</string>
     <string name="settings_license_libraries">Сторонні бібліотеки</string>

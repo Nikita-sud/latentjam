@@ -16,6 +16,7 @@ import io.github.nikitasud.latentjam.smart.cluster.LibraryWorld
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldContent
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldNameSource
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldSemanticTitle
+import kotlin.math.abs
 
 /**
  * Which row this is.
@@ -346,6 +347,9 @@ object ForYouBuilder {
      */
     const val RESUME_WINDOW_MS = 14L * 24 * 60 * 60 * 1000
 
+    /** How far from the place left before a skip may end and still be a return to it: a skip is under half a minute. */
+    private const val RESUME_CONTINUED_MS = 60_000L
+
     fun build(
         library: List<TrackDescriptor>,
         stats: Map<TrackId, TrackStats>,
@@ -538,18 +542,35 @@ object ForYouBuilder {
      * finished recording, and offering to resume it at the old position reads as the page not
      * noticing what the listener did. [recentEvents] arrive newest first, so the first event per
      * track is its newest.
+     *
+     * Less than half a minute of listening counts as a skip. It is none when it went on from where the recording
+     * had been left: a short return to a long recording keeps its place. A skip elsewhere (after a seek) offers
+     * nothing.
      */
     private fun resumable(recentEvents: List<ListenEvent>, nowMs: Long): List<ListenEvent> =
         recentEvents
             .distinctBy { it.trackId }
             .filter { event ->
-                !event.completed && !event.skipped &&
+                !event.completed &&
                     event.resumePositionMs() >= MIN_RESUME_MS &&
                     (event.trackDurationMs ?: 0) >= MIN_RESUMABLE_DURATION_MS &&
                     // Guard against a stale position past the end of a since-replaced file.
                     (event.trackDurationMs ?: 0) > event.resumePositionMs() &&
-                    nowMs - event.startedAtMs in 0L..RESUME_WINDOW_MS
+                    nowMs - event.startedAtMs in 0L..RESUME_WINDOW_MS &&
+                    (!event.skipped || wentOn(event, recentEvents))
             }
+
+    /** Whether the skipped [event] went on from a listen that had left its recording unfinished. */
+    private fun wentOn(event: ListenEvent, recentEvents: List<ListenEvent>): Boolean {
+        var later = event
+        for (earlier in recentEvents) {
+            if (earlier.trackId != event.trackId || earlier.startedAtMs >= later.startedAtMs) continue
+            if (earlier.completed || abs(later.resumePositionMs() - earlier.resumePositionMs()) > RESUME_CONTINUED_MS) return false
+            if (!earlier.skipped) return true
+            later = earlier
+        }
+        return false
+    }
 
     /**
      * Where to go on with a recording: a listener who went back goes on from there, not from the furthest point

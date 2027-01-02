@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +39,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -56,7 +56,6 @@ import io.github.nikitasud.latentjam.app.generated.resources.cd_seek_position
 import io.github.nikitasud.latentjam.app.generated.resources.cd_time_toggle
 import io.github.nikitasud.latentjam.app.generated.resources.seek_fine_half
 import io.github.nikitasud.latentjam.app.generated.resources.seek_fine_quarter
-import io.github.nikitasud.latentjam.library.tags.Lyrics
 import io.github.nikitasud.latentjam.playback.PlaybackController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -81,16 +80,15 @@ import kotlin.math.roundToLong
 internal fun PlayerSeekBar(
     playback: PlaybackController,
     durationMs: Long,
-    lyrics: Lyrics?,
+    timeline: LyricsTimeline?,
     modifier: Modifier = Modifier,
     active: Boolean = true,
 ) {
     val position by remember(playback) {
         playback.state.map { Triple(it.track?.id, it.queueIndex, it.positionMs) }.distinctUntilChanged()
     }.collectPlayerState(playback.state.value.let { Triple(it.track?.id, it.queueIndex, it.positionMs) }, active)
-    val trackId = position.first
-    val queueIndex = position.second
-    val positionMs = position.third
+    val entry by remember(playback) { derivedStateOf { position.first to position.second } }
+    val (trackId, queueIndex) = entry
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val reduceMotion = rememberReduceMotion()
@@ -103,14 +101,23 @@ internal fun PlayerSeekBar(
     // just reads as lagging behind the finger. Set from scrubFineFactor while dragging.
     var fine by remember(playback, trackId, queueIndex) { mutableIntStateOf(1) }
     var showRemaining by remember { mutableStateOf(false) }
-    var bandWidth by remember { mutableIntStateOf(0) }
-    val shownMs = (overrideMs ?: positionMs).coerceIn(0L, duration)
-    val elapsedMs = elapsedLabelMs(positionMs, overrideMs, durationMs)
-    LaunchedEffect(overrideMs, scrubbing) {
-        val held = overrideMs ?: return@LaunchedEffect
-        if (scrubbing) return@LaunchedEffect
-        delay(SEEK_SETTLE_MS)
-        if (overrideMs == held) overrideMs = null
+    // Only drawing, bubble placement and range semantics need the exact position. Keep the
+    // labels on whole seconds and start a settle timer only after the finger leaves the bar.
+    val shownMs by remember(playback, entry, duration) {
+        derivedStateOf { (overrideMs ?: position.third).coerceIn(0L, duration) }
+    }
+    val elapsedSeconds by remember(playback, entry, duration) {
+        derivedStateOf { elapsedLabelMs(position.third, overrideMs, duration) / 1000L }
+    }
+    val remainingSeconds by remember(playback, entry, duration) {
+        derivedStateOf { (duration - elapsedLabelMs(position.third, overrideMs, duration)).coerceAtLeast(0L) / 1000L }
+    }
+    if (!scrubbing) {
+        LaunchedEffect(playback, entry, overrideMs) {
+            val held = overrideMs ?: return@LaunchedEffect
+            delay(SEEK_SETTLE_MS)
+            if (overrideMs == held) overrideMs = null
+        }
     }
 
     val lineHeight by animateDpAsState(
@@ -123,14 +130,7 @@ internal fun PlayerSeekBar(
         animationSpec = tween(if (reduceMotion) Motion.REDUCED_MS else Motion.QUICK_MS),
         label = "seek-handle",
     )
-    val timeline = remember(lyrics) {
-        lyrics?.takeIf { it.synced }?.let { LyricsTimeline(it.lines) }
-    }
-    val lyricAtHandle = if (scrubbing && timeline != null && lyrics != null) {
-        lyrics.lines.getOrNull(timeline.activeIndexAt(shownMs))?.text?.takeIf { it.isNotBlank() }
-    } else {
-        null
-    }
+    val totalLabel = remember(durationMs) { formatDuration(durationMs) }
     val playedColor = MaterialTheme.colorScheme.onSurface
     val remainingColor = playedColor.copy(alpha = REMAINING_ALPHA)
     val seekDescription = stringResource(Res.string.cd_seek_position)
@@ -155,17 +155,14 @@ internal fun PlayerSeekBar(
     // Time runs left to right in every language (Material's bidirectionality rule, see
     // TimeDirection): the line fills from the left, elapsed sits on the left, the total on the right.
     TimeDirection {
+        val elapsedLabel = remember(elapsedSeconds) { formatDuration(elapsedSeconds * 1000L) }
         Column(modifier = modifier) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(BAND_HEIGHT)
-                    .onSizeChanged { bandWidth = it.width }
                     // The place in minutes and seconds, not "37 percent".
-                    .stated(
-                        if (durationMs > 0) "${formatDuration(elapsedMs)} / ${formatDuration(durationMs)}"
-                        else formatDuration(elapsedMs),
-                    )
+                    .stated(if (durationMs > 0) "$elapsedLabel / $totalLabel" else elapsedLabel)
                     .semantics {
                         contentDescription = seekDescription
                         progressBarRangeInfo = ProgressBarRangeInfo(
@@ -178,9 +175,9 @@ internal fun PlayerSeekBar(
                         vertical = false,
                         enabled = active && trackId != null && durationMs > 0L,
                         range = 0f..duration.toFloat(),
-                        value = { (overrideMs ?: positionMs).coerceIn(0L, duration).toFloat() },
+                        value = { shownMs.toFloat() },
                         onValue = { seekWithoutTouch(it) },
-                        subject = trackId to queueIndex,
+                        subject = entry,
                     )
                     .pointerInput(playback, trackId, queueIndex, durationMs, haptics, active) {
                         val halfAt = SCRUB_HALF_AT.toPx()
@@ -279,19 +276,20 @@ internal fun PlayerSeekBar(
                     },
             ) {
                 if (scrubbing) {
-                    val handleCentre = with(androidx.compose.ui.platform.LocalDensity.current) {
-                        val handleW = HANDLE_WIDTH.toPx()
-                        (shownMs.toFloat() / duration) * (bandWidth - handleW) + handleW / 2f
+                    val lyricAtHandle by remember(timeline, playback, entry, duration) {
+                        derivedStateOf {
+                            timeline?.lines?.getOrNull(timeline.activeIndexAt(shownMs))?.text?.takeIf { it.isNotBlank() }
+                        }
                     }
                     ScrubBubble(
-                        time = formatDuration(shownMs),
+                        time = elapsedLabel,
                         fineLabel = when (fine) {
                             2 -> stringResource(Res.string.seek_fine_half)
                             4 -> stringResource(Res.string.seek_fine_quarter)
                             else -> null
                         },
                         lyric = lyricAtHandle,
-                        handleCentreX = handleCentre,
+                        fraction = { shownMs.toFloat() / duration },
                     )
                 }
             }
@@ -301,15 +299,15 @@ internal fun PlayerSeekBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = formatDuration(elapsedMs),
+                    text = elapsedLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = if (showRemaining) {
-                        "−" + formatDuration((duration - elapsedMs).coerceAtLeast(0L))
+                        "−" + formatDuration(remainingSeconds * 1000L)
                     } else {
-                        formatDuration(durationMs)
+                        totalLabel
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,7 +330,7 @@ private fun ScrubBubble(
     /** "½ speed" or "¼ speed" while the finger is below the band; null at full speed. */
     fineLabel: String?,
     lyric: String?,
-    handleCentreX: Float,
+    fraction: () -> Float,
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -346,7 +344,9 @@ private fun ScrubBubble(
                 constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity),
             )
             val gap = BUBBLE_GAP.roundToPx()
+            val handleW = HANDLE_WIDTH.toPx()
             layout(constraints.maxWidth, 0) {
+                val handleCentreX = fraction() * (constraints.maxWidth - handleW) + handleW / 2f
                 val x = (handleCentreX - placeable.width / 2f).roundToLong().toInt()
                     .coerceIn(0, (constraints.maxWidth - placeable.width).coerceAtLeast(0))
                 placeable.placeRelative(x, -placeable.height - gap)

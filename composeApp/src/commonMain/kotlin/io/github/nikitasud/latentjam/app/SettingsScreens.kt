@@ -491,7 +491,7 @@ internal fun SettingsScreen(
     LaunchedEffect(startRoute) {
         // A visit opened at a page ends there too: the gear opens Settings at its root again.
         savedStack = startRoute
-            ?: if (savedStack == SETTINGS_ROUTE_EQUALIZER || savedStack == SETTINGS_ROUTE_BACKUP) SettingsPage.ROOT.name else savedStack
+            ?: if (savedStack == SETTINGS_ROUTE_EQUALIZER) SettingsPage.ROOT.name else savedStack
     }
     val stack = remember(savedStack) { savedStack.settingsStack() }
     val rootListState = rememberLazyListState()
@@ -2605,26 +2605,28 @@ private fun DuplicatesSettings(
             var message: String? = null
             try {
                 // To its end, like hiding and restoring, but for the prompt to delete files.
-                val leftAlone = mergeDuplicatesToTheEnd(
-                    merges = merges,
-                    deleteFiles = delete,
-                    playlists = AppGraph.playlists,
-                    favorites = AppGraph.favorites,
-                    history = AppGraph.history,
-                    onHideTracks = onHideTracks,
-                    onDeleteTracks = onDeleteTracks,
-                    onDataChanged = onDuplicateDataChanged,
-                    onListensMoved = AppGraph::noteHistoryImported,
-                    onCopiesMerged = { merged ->
-                        // Each on its own: where the copies went is remembered whatever becomes of the mark.
-                        runCatching { carrySmartExclusions(AppGraph.smartExclusions, merged) }
-                        DuplicateMerges.rememberIn(settings, merged, deleting = delete)
-                        AppGraph.folderSync.sync.renamedLocked(merged)
-                    },
-                    favoriteTimes = AppGraph.favoriteTimes,
-                    onCopiesStay = { DuplicateMerges.stayedIn(settings, it) },
-                    edits = AppGraph.libraryEdits,
-                )
+                val leftAlone = AppGraph.folderSync.first {
+                    mergeDuplicatesToTheEnd(
+                        merges = merges,
+                        deleteFiles = delete,
+                        playlists = AppGraph.playlists,
+                        favorites = AppGraph.favorites,
+                        history = AppGraph.history,
+                        onHideTracks = onHideTracks,
+                        onDeleteTracks = onDeleteTracks,
+                        onDataChanged = onDuplicateDataChanged,
+                        onListensMoved = AppGraph::noteHistoryImported,
+                        onCopiesMerged = { merged ->
+                            // Each on its own: where the copies went is remembered whatever becomes of the mark.
+                            runCatching { carrySmartExclusions(AppGraph.smartExclusions, merged) }
+                            DuplicateMerges.rememberIn(settings, merged, deleting = delete)
+                            AppGraph.folderSync.sync.renamedLocked(merged)
+                        },
+                        favoriteTimes = AppGraph.favoriteTimes,
+                        onCopiesStay = { DuplicateMerges.stayedIn(settings, it) },
+                        edits = AppGraph.libraryEdits,
+                    )
+                }
                 if (!delete) {
                     val mergedKeys = merges.mapTo(HashSet()) { it.first.key } - leftAlone.mapTo(HashSet()) { it.key }
                     groups = groups.filterNot { it.key in mergedKeys }
@@ -3101,7 +3103,11 @@ private fun SmartExclusionsSettings(
     suspend fun loadTracks() {
         try {
             exclusions.load()
-            allTracks = (visibleTracks + library.hiddenTracks()).distinctBy(TrackDescriptor::id)
+            // Also those of a folder that is switched off, and copies that stand back for another.
+            allTracks = withContext(Dispatchers.Default) {
+                (visibleTracks + library.hiddenTracks() + library.allKnownTracks() + library.shadowedTracks())
+                    .distinctBy(TrackDescriptor::id)
+            }
             loadFailed = false
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -3339,6 +3345,8 @@ private fun BackupSettings(
                         )
                         LocalBackupRestoreMessage.PARTIAL -> partialMessage
                         LocalBackupRestoreMessage.FAILED -> failedMessage
+                        LocalBackupRestoreMessage.NO_MUSIC ->
+                            failedMessage + "\n" + org.jetbrains.compose.resources.getString(Res.string.library_empty)
                         LocalBackupRestoreMessage.INVALID -> invalidMessage
                     }
                     val notKept = outcome.duplicateDecisionsNotKept
@@ -3401,7 +3409,7 @@ private fun BackupSettings(
                         busy = true
                         scope.launch {
                             try {
-                                val backup = withContext(Dispatchers.Default) { service.capture() }
+                                val backup = withContext(Dispatchers.Default) { AppGraph.editingLibrary { service.capture() } }
                                 exchange.export(
                                     { _, out -> LocalBackupCodec.write(backup, out) },
                                     "latentjam-backup-${epochMillis()}",
@@ -3427,7 +3435,6 @@ private fun BackupSettings(
                 )
             }
         }
-        item { ReinstallSettingsNote(snackbarHostState) }
         item { SyncSection(snackbarHostState) }
         item {
             ListenBrainzImportSection(settings = settings, library = library, snackbarHostState = snackbarHostState)
@@ -4228,8 +4235,6 @@ private const val ROUTE_SEPARATOR = "|"
 /** Settings opened straight at the equalizer; Back goes back to where it was opened from. */
 internal const val SETTINGS_ROUTE_EQUALIZER = "EQUALIZER"
 
-/** Settings opened straight at the backup, from [ReinstallNotice]. */
-internal const val SETTINGS_ROUTE_BACKUP = "BACKUP"
 private const val IOS_MUSIC_LIBRARY_SOURCE_ID = "ios:music"
 private const val RESTORE_ALL_OPERATION_ID = "restore-all"
 private const val SOURCE_URL = "https://github.com/Nikita-sud/latentjam"

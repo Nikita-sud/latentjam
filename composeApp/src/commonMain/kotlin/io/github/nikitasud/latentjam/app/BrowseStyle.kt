@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -53,18 +54,22 @@ internal fun Modifier.browseCloud(accent: (() -> TrackAccent)?): Modifier {
         // Keep the song recognisable across the light header. Radial clouds alone fade nearly to
         // the floor between their centres; this wash dissolves into it. A glow, not a band: at
         // full strength and twice the depth it read as a block of colour painted over the list.
+        val washDepth = 300.dp.toPx()
         val headerWash = if (dark) null else Brush.verticalGradient(
             0f to color.copy(alpha = (0.45f * strength).coerceAtMost(1f)),
             0.4f to color.copy(alpha = (0.45f * strength).coerceAtMost(1f)),
             1f to color.copy(alpha = 0f),
-            endY = 300.dp.toPx(),
+            endY = washDepth,
         )
         // Two cached gradients carry the current song's hue through the shared header.
         // No blur layer, bitmap, or animation clock is needed while browsing.
+        val primaryCenter = Offset(window.left + 100.dp.toPx(), 50.dp.toPx())
+        val primaryRadius = 220.dp.toPx()
+        val companionRadius = 190.dp.toPx()
         val primary = Brush.radialGradient(
             colors = listOf(color.copy(alpha = ((if (dark) 0.30f else 0.50f) * strength).coerceAtMost(1f)), Color.Transparent),
-            center = Offset(window.left + 100.dp.toPx(), 50.dp.toPx()),
-            radius = 220.dp.toPx(),
+            center = primaryCenter,
+            radius = primaryRadius,
         )
         val companion = Brush.radialGradient(
             colors = listOf(
@@ -72,12 +77,18 @@ internal fun Modifier.browseCloud(accent: (() -> TrackAccent)?): Modifier {
                 Color.Transparent,
             ),
             center = Offset(window.right - 60.dp.toPx(), 0f),
-            radius = 190.dp.toPx(),
+            radius = companionRadius,
         )
+        // All three brushes clamp to transparent below their last stop. Keep the
+        // original shader coordinates, skipping the transparent part of every pass.
+        fun band(depth: Float) = Size(window.width, minOf(window.height, depth))
+        val washBounds = band(washDepth)
+        val primaryBounds = band(primaryCenter.y + primaryRadius)
+        val companionBounds = band(companionRadius)
         onDrawBehind {
-            headerWash?.let { drawRect(it, topLeft = window.topLeft, size = window.size) }
-            drawRect(primary, topLeft = window.topLeft, size = window.size)
-            drawRect(companion, topLeft = window.topLeft, size = window.size)
+            headerWash?.let { drawRect(it, topLeft = window.topLeft, size = washBounds) }
+            drawRect(primary, topLeft = window.topLeft, size = primaryBounds)
+            drawRect(companion, topLeft = window.topLeft, size = companionBounds)
         }
     }
 }

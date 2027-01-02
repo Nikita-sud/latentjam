@@ -27,12 +27,14 @@ internal suspend fun withSoundNames(
     fingerprint: Long,
     worlds: List<LibraryWorld>,
 ): List<LibraryWorld> {
-    if (AUDIO_MODEL_VERSION != "s384-c62500-qat-b32-v2" || !engine.supportsSoundSearch ||
+    if (AUDIO_MODEL_VERSION != "fp-window48000-bn-qat-b32-51495f03-v1" || !engine.supportsSoundSearch ||
         engine.audioIndexUnreadable || worlds.none { it.canDescribe() }
     ) return worlds
     return withContext(AppGraph.mapLayoutDispatcher) {
         try {
-            val model = SoundMixNames.decode(Res.readBytes("files/sound_titles.ljt"))
+            val bytes = Res.readBytes("files/sound_titles.ljt")
+            require(io.github.nikitasud.latentjam.smart.Sha256.digest(bytes).toHexString() == "0ee2520320a48715c890886c38c85c8243436619fc670b749b5c67e731101984")
+            val model = SoundMixNames.decode(bytes)
             val named = model.assign(worlds, library) { engine.audioRows(it).vectors }
             // A background indexing pass can replace vectors between the bounded reads.
             if (engine.libraryMixCoverage(library)?.fingerprint == fingerprint) {

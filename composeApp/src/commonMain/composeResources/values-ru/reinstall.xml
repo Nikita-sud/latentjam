@@ -1,9 +1,0 @@
-<resources>
-    <string name="reinstall_title">Скоро приложение нужно будет переустановить</string>
-    <string name="reinstall_why">LatentJam 1.0.0 на GitHub выйдет с новым ключом подписи, и Android не сможет поставить её поверх этой версии.</string>
-    <string name="reinstall_stores">Проще всего перейти на Google Play или F-Droid: переустановить приложение нужно один раз, дальше оно будет обновляться оттуда.</string>
-    <string name="reinstall_steps">1. Сохраните резервную копию.\n2. Удалите приложение.\n3. Установите его из Google Play, F-Droid или снова с GitHub.\n4. Загрузите копию.</string>
-    <string name="reinstall_after">Музыка останется на телефоне. Анализ песен пройдёт заново.</string>
-    <string name="reinstall_backup">Сделать копию</string>
-    <string name="reinstall_ok">Понятно</string>
-</resources>

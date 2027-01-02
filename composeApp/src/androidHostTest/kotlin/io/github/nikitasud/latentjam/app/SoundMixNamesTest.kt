@@ -102,6 +102,13 @@ class SoundMixNamesTest {
     }
 
     @Test
+    fun titleDirectionsMatchTheWindowEncoder() {
+        assertEquals("fp-window48000-bn-qat-b32-51495f03-v1", AUDIO_MODEL_VERSION)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pack).toHexString()
+        assertEquals("0ee2520320a48715c890886c38c85c8243436619fc670b749b5c67e731101984", digest)
+    }
+
+    @Test
     fun refusesMalformedOrMismatchedResources() {
         assertFailsWith<IllegalArgumentException> { SoundMixNames.decode(pack.copyOf(pack.size - 1)) }
         assertFailsWith<IllegalArgumentException> { SoundMixNames.decode(pack + 0) }

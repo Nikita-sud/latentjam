@@ -1,9 +1,0 @@
-<resources>
-    <string name="reinstall_title">LatentJam 很快需要重新安装</string>
-    <string name="reinstall_why">GitHub 上的 LatentJam 1.0.0 将使用新密钥签名，Android 无法将其覆盖安装到此版本上。</string>
-    <string name="reinstall_stores">最简单的方法是改用 Google Play 或 F-Droid：只需重新安装一次，之后的更新都从那里获取。</string>
-    <string name="reinstall_steps">1. 保存备份。\n2. 卸载 LatentJam。\n3. 从 Google Play、F-Droid 或再次从 GitHub 安装。\n4. 在设置中导入备份。</string>
-    <string name="reinstall_after">音乐会保留在手机上。歌曲会重新分析。</string>
-    <string name="reinstall_backup">保存备份</string>
-    <string name="reinstall_ok">知道了</string>
-</resources>

@@ -70,9 +70,15 @@ internal class PersonalModelCache(
         }
         // Whose listens they are: a merge, or a replaced file, gives them to another track and changes nothing else.
         var listenedHash = 0L
-        for (event in events) listenedHash = listenedHash * 31 + event.trackId.value.hashCode()
+        var newest = Long.MIN_VALUE
+        var ordered = true
+        for (event in events) {
+            listenedHash = listenedHash * 31 + event.trackId.value.hashCode()
+            if (event.startedAtMs < newest) ordered = false else newest = event.startedAtMs
+        }
+        if (events.isEmpty()) newest = 0L
         val nowMs = clock()
-        val now = listOf(events.size.toLong(), events.maxOfOrNull { it.startedAtMs } ?: 0L, listenedHash, library.size.toLong(), libraryHash, tagsHash, localDay(nowMs))
+        val now = listOf(events.size.toLong(), newest, listenedHash, library.size.toLong(), libraryHash, tagsHash, localDay(nowMs))
         if (now != stamp) {
             // A quarter more history, a smaller one (cleared, restored) or another library before the next attempt, so
             // top-ups do not keep allocating toward the same failure.
@@ -86,11 +92,13 @@ internal class PersonalModelCache(
             }
             try {
                 model = withContext(Dispatchers.Default) {
+                    // Appends normally preserve time order. Imports and restores still take the stable sort.
+                    val chronological = if (ordered) events else events.sortedBy { it.startedAtMs }
                     PersonalModel.build(
-                        ListeningNormalization.joinResumed(events.sortedBy { it.startedAtMs }).map(::personalListen),
+                        ListeningNormalization.joinResumed(chronological).map(::personalListen),
                         library.map { personalTrack(it, artistKeysOf(it)) },
                         localDay,
-                        nowMs = maxOf(nowMs, events.maxOfOrNull { it.startedAtMs } ?: 0L),
+                        nowMs = maxOf(nowMs, newest),
                     )
                 }
             } catch (exhausted: Error) {

@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.FolderSort
 import io.github.nikitasud.latentjam.library.FolderTree
 import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.SongSortDirection
@@ -14,6 +15,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 
 internal class FoldersPageTest {
@@ -30,6 +33,26 @@ internal class FoldersPageTest {
     private val catalog = LibraryCatalog.build(library)
 
     private fun List<TrackDescriptor>.ids() = map { it.id.value }
+
+    @Test
+    fun `returning to folders reuses only the most recent matching tree`() = runTest {
+        val memory = FolderTreeMemory()
+        val name = SortChoice(FolderSort.NAME, SongSortDirection.ASCENDING)
+        val recent = SortChoice(FolderSort.RECENT, SongSortDirection.DESCENDING)
+        assertNull(memory.cached(library, name))
+        val first = memory.load(library, name)
+        assertSame(first, memory.cached(library, name))
+        assertSame(first, memory.load(library, name))
+        assertNull(memory.cached(library.toList(), name))
+        assertNull(memory.cached(library, recent))
+        val sorted = memory.load(library, recent)
+        assertNotSame(first, sorted)
+        assertNull(memory.cached(library, name))
+        val rescan = library.dropLast(1)
+        assertNull(memory.cached(rescan, recent))
+        assertNotSame(sorted, memory.load(rescan, recent))
+        assertNull(memory.cached(library, recent))
+    }
 
     @Test
     fun `the tree is the default and an unknown stored view falls back to it`() {

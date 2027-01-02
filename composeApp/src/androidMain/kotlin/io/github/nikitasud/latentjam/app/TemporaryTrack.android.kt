@@ -18,10 +18,13 @@ import io.github.nikitasud.latentjam.library.tags.TagCodecs
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -122,16 +125,59 @@ internal class SharedWork<T : Any>(private val scope: CoroutineScope, private va
  * once when [work] has ended by itself, where it has nothing left to do. Time the process itself was not running
  * (the system suspends an app in the background) is no silence of the sender's: when the watch finds that it was not
  * run for far longer than [checkMs], it counts from that moment on.
+ *
+ * Some calls cannot be ended at all: a documents provider is not told that its query was cancelled. [work] therefore
+ * runs apart from the caller, who gets an [IOException] when it has not ended [graceMs] after [stop], and who, when
+ * cancelled, does not wait for it. What such a call answers later goes to [onUndelivered].
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun <T> withStallWatch(
     limitMs: Long,
     checkMs: Long,
     now: () -> Long,
     lastProgress: () -> Long,
     stop: () -> Unit,
+    graceMs: Long = STOPPED_WORK_GRACE_MS,
+    onUndelivered: (T) -> Unit = {},
+    work: suspend () -> T,
+): T {
+    // Awaited in place of the work's own job, which has not ended while a blocking call in it has not.
+    val answer = CompletableDeferred<T>()
+    // Set once the scope has returned: a caller cancelled while it ends gets nothing, though the answer was there.
+    var delivered = false
+    try {
+        return awaitWatched(answer, limitMs, checkMs, now, lastProgress, stop, graceMs, onUndelivered, work)
+            .also { delivered = true }
+    } finally {
+        if (!delivered) {
+            // Cancelled first, so that an answer comes either before this line or to the work itself.
+            answer.cancel()
+            if (answer.getCompletionExceptionOrNull() == null) onUndelivered(answer.getCompleted())
+        }
+    }
+}
+
+private suspend fun <T> awaitWatched(
+    answer: CompletableDeferred<T>,
+    limitMs: Long,
+    checkMs: Long,
+    now: () -> Long,
+    lastProgress: () -> Long,
+    stop: () -> Unit,
+    graceMs: Long,
+    onUndelivered: (T) -> Unit,
     work: suspend () -> T,
 ): T = coroutineScope {
-    val watch = launch {
+    val apart = CoroutineScope(currentCoroutineContext().minusKey(Job)).launch {
+        try {
+            val made = work()
+            if (!answer.complete(made)) onUndelivered(made)
+        } catch (failure: Throwable) {
+            answer.completeExceptionally(failure)
+        }
+    }
+    // At once: cancelled before its first step, it would never tell the work to stop.
+    val watch = launch(start = CoroutineStart.UNDISPATCHED) {
         try {
             var lastCheck = now()
             var awakeSince = lastCheck
@@ -145,13 +191,19 @@ internal suspend fun <T> withStallWatch(
         } finally {
             stop()
         }
+        delay(graceMs)
+        answer.completeExceptionally(IOException("the sender does not answer"))
     }
     try {
-        work()
+        answer.await()
     } finally {
         watch.cancel()
+        apart.cancel()
     }
 }
+
+/** How long a call that was told to stop may take to do so. */
+private const val STOPPED_WORK_GRACE_MS = 2_000L
 
 /** A check this many times later than asked for was not late: the process was not running. */
 private const val ASLEEP_FACTOR = 5
@@ -231,6 +283,7 @@ private suspend fun copyAsTemporaryTrack(context: Context, source: String): Trac
                 opening.cancel()
                 try { reading.get()?.close() } catch (_: Exception) { /* It is being let go either way. */ }
             },
+            onUndelivered = { copy -> copy?.let(cache::drop) },
         ) {
             try {
                 resolver.query(

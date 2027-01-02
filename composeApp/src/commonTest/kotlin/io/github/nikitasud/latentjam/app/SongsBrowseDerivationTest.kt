@@ -4,6 +4,7 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import io.github.nikitasud.latentjam.library.LibraryCatalog
 import io.github.nikitasud.latentjam.library.SongSort
 import io.github.nikitasud.latentjam.library.SongSortDirection
 import io.github.nikitasud.latentjam.library.SongSorting
@@ -28,6 +29,43 @@ class SongsBrowseDerivationTest {
         TrackDescriptor(TrackId("number"), title = "12 steps", artist = "Alpha", addedAtMs = 2),
         TrackDescriptor(TrackId("missing")),
     )
+
+    @Test fun indexingProgressOnlyComparesEachSnapshotOnceAndKeepsLibraryOrder() {
+        val catalog = CatalogIndex(LibraryCatalog.build(songs), GroupSortOrders())
+        songs.forEachIndexed { i, song -> assertSame(song, catalog.byId[catalog.ids[i]]) }
+        val matches = LibraryIdMatch(catalog.ids)
+        var reads = 0
+        val progressIds = object : AbstractList<TrackId>() {
+            override val size = songs.size
+            override fun get(index: Int): TrackId = songs[index].id.also { reads++ }
+        }
+        repeat(100) { assertTrue(matches.accepts(progressIds)) }
+        assertEquals(songs.size, reads)
+        assertFalse(matches.accepts(catalog.ids.reversed()))
+        assertFalse(matches.accepts(emptyList()))
+        assertTrue(matches.accepts(progressIds))
+    }
+
+    @Test fun groupIndexesAreReadyBeforeThePageOpensAndFollowItsActualOrder() {
+        val library = LibraryCatalog.build(songs)
+        val order = GroupSortOrders()
+        val index = CatalogIndex(library, order)
+        val initial = index.groups(order)
+        repeat(20) { assertSame(initial, index.groups(order)) }
+        val changed = index.groups(order.copy(artists = SongSortDirection.DESCENDING))
+        assertSame(initial.genres, changed.genres)
+        assertSame(initial.folders, changed.folders)
+        assertNotSame(initial.artists, changed.artists)
+        for (group in listOf(initial, changed)) {
+            val names = group.catalog.artists.map { it.name }
+            assertEquals(names, group.artists.names)
+            assertEquals(railIndexOf(names), group.artists.index)
+            assertEquals(group.catalog.genres.map { it.name }, group.genres.names)
+            assertEquals(group.catalog.folders.map { it.name }, group.folders.names)
+        }
+        assertEquals(listOf("Beta", "Alpha", null), changed.artists.names)
+        assertSame(initial.artists, index.groups(order).artists)
+    }
 
     @Test fun allOrdersKeepExistingStableSortAndQueueIdentity() {
         for (sort in SongSort.entries) for (direction in SongSortDirection.entries) {

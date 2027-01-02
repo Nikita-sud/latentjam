@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -93,15 +94,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -197,6 +202,7 @@ import kotlinx.coroutines.sync.withLock
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorldSemanticTitle
 import io.github.nikitasud.latentjam.smart.cluster.LibraryWorlds
 import io.github.nikitasud.latentjam.smart.cluster.WorldNamingGroups
+import kotlin.math.abs
 import kotlin.time.TimeSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
@@ -403,20 +409,38 @@ private fun AppShell(
         // Keep both the pager and its item provider alive as the page set changes. Stable item
         // keys preserve scroll state; the saved identity resolves a removed current page.
         var savedActivePage by rememberSaveable { mutableStateOf(startPage.name) }
-        val activePage = resolveActiveBrowsePage(visiblePages, savedActivePage, startPage)
+        // Resolve the saved identity on initial composition and when the page set changes.
+        // During a drag PagerState owns the position. Saving the new title must not invalidate
+        // the whole shell on every crossing of the midpoint.
+        val activePage = remember(visiblePages, startPage) {
+            resolveActiveBrowsePage(visiblePages, savedActivePage, startPage)
+        }
         // AnimatedContent can retain an older content lambda while the shell updates the count.
         // All pager readers must observe one list, including lambdas retained by those layers.
         val pagerPages = rememberUpdatedState(visiblePages)
         val pagerState = rememberPagerState(initialPage = visiblePages.indexOf(activePage)) { pagerPages.value.size }
         val tabNavigation = remember { RootTabNavigation(visiblePages) }
         val pageLayoutChanged = tabNavigation.appliedPages != visiblePages
-        val pendingDestination = if (pageLayoutChanged) activePage else tabNavigation.pendingPage
-        val selectedTab = pendingDestination ?: run {
-            visiblePages.getOrElse(pagerState.currentPage) { activePage }
+        val currentActivePage = rememberUpdatedState(activePage)
+        val selectedTab by remember(pagerState) {
+            derivedStateOf {
+                val pages = pagerPages.value
+                if (tabNavigation.appliedPages != pages) currentActivePage.value
+                else tabNavigation.pendingPage ?: pages.getOrElse(pagerState.currentPage) { currentActivePage.value }
+            }
         }
-        val settledTab = pendingDestination ?: run {
-            visiblePages.getOrElse(pagerState.settledPage) { activePage }
+        val tabShowsShuffle by remember(pagerState) { derivedStateOf { selectedTab.showsShuffleAll() } }
+        // A change between ordinary library tabs should not invalidate the entire shell.
+        val settledTab by remember(pagerState) {
+            derivedStateOf {
+                val pages = pagerPages.value
+                if (tabNavigation.appliedPages != pages) currentActivePage.value
+                else tabNavigation.pendingPage ?: pages.getOrElse(pagerState.settledPage) { currentActivePage.value }
+            }
         }
+        val onForYou by remember(pagerState) { derivedStateOf { settledTab == StartPage.FOR_YOU } }
+        val onMap by remember(pagerState) { derivedStateOf { settledTab == StartPage.MAP } }
+        val onPlaylists by remember(pagerState) { derivedStateOf { settledTab == StartPage.PLAYLISTS } }
         SideEffect {
             if (pageLayoutChanged) {
                 // Commit the new position with the data-set update at the next measurement.
@@ -428,7 +452,6 @@ private fun AppShell(
                 tabNavigation.appliedPages = visiblePages
                 tabNavigation.rootTabNavigationRevision++
             }
-            savedActivePage = selectedTab.name
         }
         LaunchedEffect(tabNavigation.pendingPage, visiblePages) {
             val target = tabNavigation.pendingPage ?: return@LaunchedEffect
@@ -446,7 +469,6 @@ private fun AppShell(
         // created them. They must read the page list through state, never through the captured
         // `visiblePages` value: after a live Settings → Pages change that snapshot names the wrong
         // index and a tap lands on the neighbouring page.
-        val currentActivePage = rememberUpdatedState(activePage)
         val currentReduceMotion = rememberUpdatedState(reduceMotion)
         fun rootTabSnapshot(): RootTabSnapshot {
             val pages = pagerPages.value
@@ -982,24 +1004,35 @@ private fun AppShell(
         }
         val smartEligibleTracks = smartEligible.tracks
 
-        LaunchedEffect(tabNavigation.rootTabNavigationRevision, showSearch, showSettings, showNowPlaying) {
+        // Nothing in this function's own scope may read [showNowPlaying]: it flips on the first frame of
+        // the player's opening and closing, and would re-run the whole shell there. Read it in effects,
+        // callbacks, derived states that rarely change, or an [OwnScope].
+        LaunchedEffect(tabNavigation) {
             // A pending background sort belongs to the page/overlay route that launched it.
             // Navigating elsewhere must not install that old collection underneath the new route.
-            collectionOpenJob?.cancel()
-            collectionOpenJob = null
+            snapshotFlow {
+                listOf(tabNavigation.rootTabNavigationRevision, showSearch, showSettings, showNowPlaying)
+            }.collect {
+                collectionOpenJob?.cancel()
+                collectionOpenJob = null
+            }
         }
 
-        LaunchedEffect(selectedTab, selectedCollection) {
-            // A swipe between root tabs ends a Tracks-page selection. A collection detail is a
-            // full-screen child of its source tab, however; entering playlist selection there must
-            // not be cancelled merely because that source tab is not Tracks.
-            if (selectedCollection == null && selectedTab != StartPage.TRACKS) {
-                updateTrackSelection(emptySet())
+        LaunchedEffect(pagerState, selectedCollection) {
+            snapshotFlow { selectedTab }.collect { tab ->
+                savedActivePage = tab.name
+                // A swipe ends the Tracks selection. A collection detail owns its selection
+                // independently of the tab behind it.
+                if (selectedCollection == null && tab != StartPage.TRACKS) {
+                    updateTrackSelection(emptySet())
+                }
             }
         }
 
         // A selection survives under the full player; Back there belongs to the player.
-        PlatformBackHandler(enabled = selectionMode && !showNowPlaying) { updateTrackSelection(emptySet()) }
+        OwnScope {
+            PlatformBackHandler(enabled = selectionMode && !showNowPlaying) { updateTrackSelection(emptySet()) }
+        }
 
         // Arm SMART in the background as soon as the library is known: restore persisted vectors
         // and backfill genuinely new/changed rows. The audio model remains lazy when everything is
@@ -1014,14 +1047,16 @@ private fun AppShell(
             playlistsState.playlists.presentationIdentity()
         }
 
-        val browsePageVisible = !showSettings && !showSearch && !showNowPlaying && selectedCollection == null
-        val forYouPageActive = browsePageVisible && settledTab == StartPage.FOR_YOU
+        val browsePageVisible = remember {
+            derivedStateOf { !showSettings && !showSearch && !showNowPlaying && selectedCollection == null }
+        }
+        val forYouPageActive by remember(pagerState) { derivedStateOf { onForYou && browsePageVisible.value } }
         // In view means the app is in the foreground too: a listener whose start page is For You
         // and who comes back to the app hours later has "come back to the page", and must not keep
         // yesterday's page (and phase header) because the tab itself never changed.
         val appInForeground by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val forYouPageInView = forYouPageActive && appInForeground.isAtLeast(Lifecycle.State.STARTED)
-        val mapPageActive = browsePageVisible && settledTab == StartPage.MAP
+        val mapPageActive by remember(pagerState) { derivedStateOf { onMap && browsePageVisible.value } }
 
         LaunchedEffect(
             tracks,
@@ -1042,7 +1077,8 @@ private fun AppShell(
                 return@LaunchedEffect
             }
             val loaded = tracks ?: return@LaunchedEffect
-            val loadedIds = loaded.idList()
+            val loadedIds = if (smartEligible.isFor(loaded, smartExclusionState)) smartEligible.libraryIds
+                else withContext(Dispatchers.Default) { loaded.idList() }
             // Worlds come from the analysis: none are shown while SMART is switched off, also those found before.
             val requestedWorlds =
                 if (libraryWorlds.worldLibraryIds == loadedIds && AppGraph.settings.smartEnabled.value) libraryWorlds.worlds else emptyList()
@@ -1190,10 +1226,9 @@ private fun AppShell(
             // whichever small list happened to contain the track the listener tapped.
             AppGraph.setSmartLibrary(playback, smartEligibleTracks)
             val indexing = AppGraph.automaticIndexing.value
-            libraryWorlds.metadataVectorsReady =
-                indexing.trackIds == loaded.idList() && indexing.metadataReady
-            libraryWorlds.audioVectorsReady =
-                indexing.trackIds == loaded.idList() && indexing.complete
+            val sameLibrary = indexing.trackIds == smartEligible.libraryIds
+            libraryWorlds.metadataVectorsReady = sameLibrary && indexing.metadataReady
+            libraryWorlds.audioVectorsReady = sameLibrary && indexing.complete
             val notificationTitle = getString(Res.string.indexing_notification_title)
             AppGraph.ensureAutomaticIndexing(
                 tracks = loaded,
@@ -1218,12 +1253,11 @@ private fun AppShell(
         // The UI observes the app-lifetime worker; it does not own it. Recreating MainActivity
         // therefore reconnects to the same scan instead of starting a duplicate or cancelling it.
         LaunchedEffect(libraryIndexingRequest, smartEligible) {
-            val loaded = libraryIndexingRequest?.tracks ?: return@LaunchedEffect
-            if (!smartEligible.isFor(tracks, smartExclusionState)) return@LaunchedEffect
+            if (libraryIndexingRequest == null || !smartEligible.isFor(tracks, smartExclusionState)) return@LaunchedEffect
             val eligible = smartEligibleTracks
-            val trackIds = loaded.idList()
+            val matches = LibraryIdMatch(smartEligible.libraryIds)
             AppGraph.automaticIndexing.collect { indexing ->
-                if (indexing.trackIds != trackIds) return@collect
+                if (!matches.accepts(indexing.trackIds)) return@collect
                 if (libraryWorlds.metadataVectorsReady != indexing.metadataReady) {
                     libraryWorlds.metadataVectorsReady = indexing.metadataReady
                 }
@@ -1294,7 +1328,6 @@ private fun AppShell(
         LaunchedEffect(tracks, playlistPresentationIdentity, playlistsState.playlistsLoaded, includeNoveltyMixes, forYouPageActive, mapPageActive) {
             if (!forYouPageActive && !mapPageActive || !playlistsState.playlistsLoaded) return@LaunchedEffect
             val loaded = tracks ?: return@LaunchedEffect
-            val loadedIds = loaded.idList()
             // Observe the readiness tier, not a boolean OR. Metadata becomes ready first; when
             // audio later completes, `true || true` is still true and used to suppress the fused
             // rebuild forever.
@@ -1338,13 +1371,9 @@ private fun AppShell(
         // The track list [catalog] was built from (by reference): a rebuild runs for frames after `tracks` changed.
         var catalogSource by remember { mutableStateOf<List<TrackDescriptor>?>(null, referentialEqualityPolicy()) }
         // SMART colours follow the library: fit its colour axes as tracks are indexed.
-        val paletteIds = remember(catalog) { catalog?.songs?.idList().orEmpty() }
-        LatentPaletteUpdater(engine, paletteIds)
+        var catalogIndex by remember { mutableStateOf<CatalogIndex?>(null) }
+        LatentPaletteUpdater(engine, catalogIndex?.ids.orEmpty())
         PlaybackFailureNotices(playback, snackbar)
-        ReinstallNotice(hasSongs = !tracks.isNullOrEmpty(), snackbar = snackbar) {
-            settingsRoute = SETTINGS_ROUTE_BACKUP
-            showSettings = true
-        }
         var albumBrowse by remember { mutableStateOf<AlbumBrowseDerivation?>(null) }
         var songsBrowse by remember { mutableStateOf<SongsBrowseDerivation?>(null) }
         val albumSections = albumBrowse?.albumSections.orEmpty()
@@ -1360,13 +1389,19 @@ private fun AppShell(
             if (loaded != null) {
                 val derived = withContext(Dispatchers.Default) {
                     val albums = AlbumBrowseDerivation.of(buildCatalog(loaded), settings.albumSort.value)
-                    albums to prepareSongsBrowse(albums.catalog.songs, settings.songSort.value)
+                    val songs = albums.catalog.songs
+                    Triple(
+                        albums, prepareSongsBrowse(songs, settings.songSort.value),
+                        CatalogIndex(albums.catalog, settings.groupSortOrders.value),
+                    )
                 }
                 catalog = derived.first.catalog
                 catalogSource = loaded
                 albumBrowse = derived.first
                 songsBrowse = derived.second
+                catalogIndex = derived.third
             } else {
+                catalogIndex = null
                 catalog = null
                 catalogSource = null
                 albumBrowse = null
@@ -1403,10 +1438,11 @@ private fun AppShell(
                 catalog
             }
         }
-        val groupOrderedCatalog = remember(catalog, groupSortOrders) { catalog?.inGroupOrder(groupSortOrders) }
+        val groupBrowse = remember(catalogIndex, groupSortOrders) { catalogIndex?.groups(groupSortOrders) }
+        val groupOrderedCatalog = groupBrowse?.catalog
         // With the songs a listed copy stands in for: playlists name them, no list of the library does.
-        val tracksById = remember(catalog, libraryIndexingRequest?.shadowed) {
-            catalog?.songs?.associateById()?.withShadowed(libraryIndexingRequest?.shadowed).orEmpty()
+        val tracksById = remember(catalogIndex, libraryIndexingRequest?.shadowed) {
+            catalogIndex?.byId?.withShadowed(libraryIndexingRequest?.shadowed).orEmpty()
         }
         // A queued song whose cover changed after it was queued (the tag pass learning that it
         // names no album, issue #12) takes its new descriptor as it starts to play: one player
@@ -1419,12 +1455,14 @@ private fun AppShell(
         LaunchedEffect(playingTrackId, tracks) {
             val playing = playback.state.value.track ?: return@LaunchedEffect
             if (playing.id != playingTrackId) return@LaunchedEffect
-            val fresh = tracks?.firstOrNull { it.id == playing.id } ?: return@LaunchedEffect
+            val fresh = if (catalogSource === tracks) catalogIndex?.byId?.get(playing.id)
+                else tracks?.firstOrNull { it.id == playing.id }
+            if (fresh == null) return@LaunchedEffect
             if (fresh.artworkUri != playing.artworkUri) playback.refreshTracks(listOf(fresh))
         }
         val selectedTracks = remember(
             catalog, groupSortOrders, albumTabTracks, songsBrowse, selectedTrackIds,
-            selectedCollection, selectedTab, artistAlbumSortChoice,
+            selectedCollection, if (selectedTrackIds.isEmpty()) null else selectedTab, artistAlbumSortChoice,
             sheets.searchOrder(showSearch, selectedTrackIds),
         ) {
             // Selection is empty during ordinary browsing. Avoid duplicating the Songs list's
@@ -1474,14 +1512,16 @@ private fun AppShell(
             AppGraph.queueSource.update { it?.following(all) }
         }
 
-        suspend fun refreshPlaylistStats() {
-            val stats = AppGraph.history.stats()
-            playlistsState.publishStats(
-                // What the listener calls plays: a start skipped within 30 seconds is not one.
-                plays = stats.mapValues { it.value.listens },
-                // Recently played by the last real listen, not the last skipped start.
-                lastListenedAt = stats.mapValues { it.value.lastListenedAtMs },
-            )
+        // A listen and a tab arrival can race. Keep publications ordered while the history
+        // snapshot and both library-sized maps are built away from the UI thread.
+        val playlistStatsRefresh = remember { Mutex() }
+        suspend fun refreshPlaylistStats() = playlistStatsRefresh.withLock {
+            val (plays, lastListenedAt) = withContext(Dispatchers.Default) {
+                val stats = AppGraph.history.stats()
+                // Both counts and dates describe real listens, excluding skipped starts.
+                stats.mapValues { it.value.listens } to stats.mapValues { it.value.lastListenedAtMs }
+            }
+            playlistsState.publishStats(plays, lastListenedAt)
         }
 
         suspend fun refreshPlaylistStatsBestEffort() {
@@ -1557,17 +1597,17 @@ private fun AppShell(
                 }
             }
         }
-        // Auto playlists are derived from listening, so refresh them whenever
-        // the user comes back to the tab rather than only at startup.
-        LaunchedEffect(selectedTab) {
-            if (selectedTab == StartPage.PLAYLISTS) {
+        // Crossing the midpoint can still be reversed. Only a completed visit refreshes
+        // auto playlists and attaches the shared cover transitions.
+        LaunchedEffect(onPlaylists) {
+            if (onPlaylists) {
                 refreshPlaylistsWithFeedback()
             }
         }
         // A listen can complete while this tab stays visible. Republish the derived auto lists
         // immediately instead of requiring a tab round-trip before Most / Recently played move.
         LaunchedEffect(historyRevision) {
-            if (selectedTab == StartPage.PLAYLISTS) refreshPlaylistStatsBestEffort()
+            if (settledTab == StartPage.PLAYLISTS) refreshPlaylistStatsBestEffort()
         }
 
         // Every SMART planner (in-app and the playback chooser) reads the marked playlists from
@@ -2251,9 +2291,11 @@ private fun AppShell(
         // mainstream player does it: pulling the player down shows the very page it returns to,
         // and closing it costs no rebuild of the browse shell, its scroll positions or its pages.
         // One progress, 0 for the mini player and 1 for the full one, carries the whole way.
-        val playerExpansion = remember { PlayerExpansion(showNowPlaying, scope) }
+        val playerExpansion = remember { PlayerExpansion(Snapshot.withoutReadObservation { showNowPlaying }, scope) }
+        val preparesAhead = rememberPreparesAhead()
+        val screenQuiet = remember { ScreenQuiet(preparesAhead) }
         // A covered library is still composed, so it would still be drawn under every frame of the
-        // player's own motion. At full expansion skip it. Derived, so a drag invalidates the
+        // player's own motion. At full expansion clip all of it away. Derived, so a drag invalidates the
         // library's draw only when it leaves or reaches the top.
         val libraryDrawn = remember {
             derivedStateOf { libraryDrawnUnderPlayer(playerExpansion.progress) }
@@ -2282,26 +2324,28 @@ private fun AppShell(
             focusManager.clearFocus(force = true)
             if (imeUp) keyboard?.hide()
         }
-        LaunchedEffect(showNowPlaying) {
-            if (showNowPlaying) {
-                beginCover()
-            } else {
-                coverStart.begun = false
-                // Focus moved inside the player by a keyboard (Enter on the chevron, Esc) must not
-                // stay on its hidden controls; search takes its field back on its own if it had it.
-                focusManager.clearFocus(force = true)
+        OwnScope {
+            LaunchedEffect(showNowPlaying) {
+                if (showNowPlaying) {
+                    beginCover()
+                } else {
+                    coverStart.begun = false
+                    // Focus moved inside the player by a keyboard (Enter on the chevron, Esc) must not
+                    // stay on its hidden controls; search takes its field back on its own if it had it.
+                    focusManager.clearFocus(force = true)
+                }
             }
         }
 
         ReleaseFocusWhile(settingsOverlayActive)
 
-        // Opaque floor under the whole shell: during the morph the animating
-        // content is smaller than the window, and without this the platform
-        // window background shows through as a flash.
+        // The theme already supplies an opaque background beneath the entire morph.
+        // Only paint a second floor if a theme actually distinguishes the two colours.
+        val colors = MaterialTheme.colorScheme
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxSize().reportsMotionTo(screenQuiet).then(
+                if (colors.surface == colors.background) Modifier else Modifier.background(colors.surface),
+            ),
         ) {
         Box(
             modifier = Modifier.graphicsLayer {
@@ -2314,19 +2358,26 @@ private fun AppShell(
             // up (or Settings covers both), so neither a touch through an uncovered gap nor
             // TalkBack can reach it. The scrim that dims it as the player rises is drawn in a small
             // layer of its own, so a frame of motion re-records that and not the library, and the
-            // gate skips the library entirely while the player covers it.
+            // gate clips the library away entirely while the player covers it.
             //
             // While the sheet is between its ends, the library and its scrim are drawn only where
             // the sheet's opaque surface has uncovered them, one plain rectangle at a time: a
             // rectangle clip lets the renderer skip the page's drawing outside it, which a cut-out
             // clip would not. On a slow GPU drawing the whole page under the player every frame of
             // a pull was the pull's entire extra cost.
-            Box(
+            InactiveBox(
+                inactive = { showNowPlaying || settingsOverlayActive },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer()
                     .drawWithContent {
-                        if (!libraryDrawn.value) return@drawWithContent
+                        // Covered, it is kept in an empty clip rather than left out: nothing of it
+                        // reaches the screen, but the renderer would throw away the recordings of
+                        // layers nobody draws, and the first frames of a close would make them all again.
+                        if (!libraryDrawn.value) {
+                            clipRect(0f, 0f, 0f, 0f) { this@drawWithContent.drawContent() }
+                            return@drawWithContent
+                        }
                         val progress = playerExpansion.progress
                         if (progress <= 0f) {
                             // At rest under the pill: the pill draws itself (and nudges sideways
@@ -2340,6 +2391,7 @@ private fun AppShell(
                         val surface = playerExpansion.surfaceBounds(size).translate(-window.left, 0f)
                         val radius = playerExpansion.surfaceRadius()
                         if (sheetCoversWindow(surface, radius, window.width, size.height)) {
+                            clipRect(0f, 0f, 0f, 0f) { this@drawWithContent.drawContent() }
                             return@drawWithContent
                         }
                         val scrim = libraryScrimAlpha(progress)
@@ -2357,8 +2409,7 @@ private fun AppShell(
                     .graphicsLayer()
                     // Inert from the first move of a drag up too: a second finger must not reach
                     // the page under the rising sheet.
-                    .blockTouchesWhile { playerExpansion.dragging }
-                    .inactiveDuringTransition(showNowPlaying || settingsOverlayActive),
+                    .blockTouchesWhile { playerExpansion.dragging },
             ) {
                 CompositionLocalProvider(LocalEndlessMotionHeld provides libraryCovered) {
                         // Playlist covers belong to the browsing transition, not the player.
@@ -2672,7 +2723,7 @@ private fun AppShell(
                         // Snapshot the asynchronously-built catalog once for this
                         // composition. Delegated state cannot be smart-cast after a
                         // null check because it may change between reads.
-                        val visibleCatalog = groupOrderedCatalog
+                        val visibleGroups = groupBrowse
                         // One full-bleed surface: it runs to the bottom edge so the
                         // mini-player floats ON the content rather than sitting on a
                         // separate band of background.
@@ -2686,19 +2737,19 @@ private fun AppShell(
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 val presentation = when {
-                                    visibleCatalog == null -> LibraryPresentation.LOADING
+                                    visibleGroups == null -> LibraryPresentation.LOADING
                                     else -> LibraryPresentation.CONTENT
                                 }
                                 AnimatedContent(
                                     // Keep the catalog that belongs to each transition frame. If
                                     // the live value becomes null, the outgoing CONTENT page still
                                     // has its rows available while it fades away.
-                                    targetState = presentation to visibleCatalog,
+                                    targetState = presentation to visibleGroups,
                                     contentKey = { it.first },
                                     transitionSpec = { motionFadeThrough(reduceMotion) },
                                     modifier = Modifier.fillMaxSize(),
                                     label = "library-presentation",
-                                ) { (shownPresentation, shownCatalog) ->
+                                ) { (shownPresentation, shownGroups) ->
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -2713,11 +2764,21 @@ private fun AppShell(
                                     // Pages follow the finger. The carousel strip above reads the
                                     // same pager position, so label and content move together
                                     // rather than one chasing the other after the fact.
-                                    LibraryPresentation.CONTENT -> shownCatalog?.let { visibleCatalog ->
+                                    LibraryPresentation.CONTENT -> shownGroups?.let { groups ->
+                                    val visibleCatalog = groups.catalog
                                     // The Statistics page's results outlive the page itself (see
                                     // [StatsMemory]); a new library, or a cleared or restored log
                                     // (which re-keys the page), starts them over.
                                     val statsMemory = remember(replacedHistoryEpoch, visibleCatalog.songs) { StatsMemory() }
+                                    // Retain data across swipes, release old descriptors even if the
+                                    // user never returns to the page after a library rescan.
+                                    val currentForYou = remember(catalogIndex) { ForYouCurrentTracks() }
+                                    val folderTree = remember(catalogIndex) { FolderTreeMemory() }
+                                    // A map return otherwise lays out every region name again on the
+                                    // first drag frame. Bound the cache and drop it if Map is hidden.
+                                    val mapLabels = if (StartPage.MAP in pagerPages.value) {
+                                        rememberTextMeasurer(cacheSize = 128)
+                                    } else null
                                     HorizontalPager(
                                         state = pagerState,
                                         modifier = Modifier.fillMaxSize(),
@@ -2729,13 +2790,16 @@ private fun AppShell(
                                         // Inline Map reserves two fingers for pan/zoom. One finger
                                         // reaches this pager or the page's vertical scroll container.
                                         userScrollEnabled = !selectionMode,
-                                        // Compose the destination as the gesture reaches it. Keeping
-                                        // both neighbours alive eagerly built album grids and loaded
-                                        // their covers while the user was merely scrolling Tracks.
-                                        beyondViewportPageCount = 0,
+                                        // The set is bounded by StartPage (nine lightweight slots).
+                                        // BrowsePage mounts its lazy content on the first visit only.
+                                        beyondViewportPageCount = pagerPages.value.lastIndex,
                                         key = { page -> pagerPages.value[page].persistedValue },
                                     ) { page ->
                                         val tab = pagerPages.value[page]
+                                        BrowsePage(
+                                            pagerState, page, tab, pageRailSlots.getValue(tab), browsePageVisible, screenQuiet,
+                                        ) {
+                                        val pageAccent = rememberPageAccent(pagerState, page, accent, libraryCovered)
                                         // History remains useful after the last library track is
                                         // removed. Keep navigation mounted for empty catalogs too.
                                         if (visibleCatalog.songs.isEmpty() && tab != StartPage.STATISTICS) {
@@ -2744,20 +2808,19 @@ private fun AppShell(
                                                 canImportAudio = audioImportAvailable,
                                                 onImportAudio = importAudio,
                                             )
-                                            return@HorizontalPager
+                                            return@BrowsePage
                                         }
-                                        CompositionLocalProvider(LocalPageRailSlot provides pageRailSlots.getValue(tab)) {
                                         when (tab) {
                                         // Re-keyed on the replacement epoch alone, not on the whole
                                         // revision: new listens refresh this page in place, while a
                                         // cleared or restored log must drop its cached snapshot.
                                         StartPage.STATISTICS -> androidx.compose.runtime.key(replacedHistoryEpoch) {
                                             ListeningStatsSettings(
-                                                accent = accent.value,
+                                                accent = pageAccent(),
                                                 history = AppGraph.history,
                                                 tracks = visibleCatalog.songs,
                                                 contentPadding = listPadding,
-                                                active = browsePageVisible && settledTab == StartPage.STATISTICS,
+                                                active = settledTab == StartPage.STATISTICS && browsePageVisible.value,
                                                 memory = statsMemory,
                                                 playlistsKey = playlistsState.playlists,
                                                 favoritesKey = favoriteIds,
@@ -2769,7 +2832,7 @@ private fun AppShell(
                                         }
 
                                         StartPage.FOR_YOU -> AnimatedContent(
-                                            targetState = rememberCurrentForYou(forYouPage.forYou, tracksById),
+                                            targetState = currentForYou.of(forYouPage.forYou, tracksById),
                                             contentKey = { if (it.isEmpty) "empty" else "content" },
                                             transitionSpec = { motionFadeThrough(reduceMotion) },
                                             modifier = Modifier.fillMaxSize(),
@@ -2900,9 +2963,11 @@ private fun AppShell(
                                                 ),
                                         ) {
                                         MapTab(
+                                            labelMeasurer = mapLabels,
                                             snackbar = snackbar,
+                                            libraryShown = { browsePageVisible.value },
                                             onRetryIndexing = { retryAutomaticIndexing() },
-                                            currentAccent = browseAccentInk(accent.value),
+                                            currentAccent = browseAccentInk(pageAccent()),
                                             state = shownMapState,
                                             contentPadding = listPadding,
                                             focusTrackId = mapPage.mapFocusTrackId,
@@ -2982,13 +3047,13 @@ private fun AppShell(
                                         }
 
                                         StartPage.PLAYLISTS -> PlaylistsTabContent(
-                                            currentAccent = browseAccentInk(accent.value),
+                                            currentAccent = browseAccentInk(pageAccent()),
                                             onCreate = { showCreatePlaylist = true },
                                             onImport = { m3uExchange.import() },
                                             autoPlaylists = playlistsState.autoPlaylists,
                                             playlists = playlistsState.playlists,
                                             artworkModifier = { routeId ->
-                                                if (reduceMotion || selectedTab != StartPage.PLAYLISTS) {
+                                                if (reduceMotion || settledTab != StartPage.PLAYLISTS) {
                                                     Modifier
                                                 } else with(playlistSharedScope) {
                                                     // Keep the source's layout slot while its cover
@@ -3206,11 +3271,16 @@ private fun AppShell(
 
                                         StartPage.ALBUMS -> Column {
                                             val albumsGridState = rememberLazyGridState()
-                                            // Each arrival on the Albums page plays the grid's wave once.
+                                            // Do not animate an invisible grid or replay a second entrance
+                                            // over a swipe. Keep the wave when opening directly on Albums.
                                             val reduceGridMotion = rememberReduceMotion()
-                                            val albumWave = remember { Animatable(if (reduceGridMotion) 1f else 0f) }
-                                            LaunchedEffect(Unit) {
-                                                if (!reduceGridMotion) albumWave.animateTo(1f, tween(GRID_WAVE_MS, easing = LinearEasing))
+                                            val albumWave = remember {
+                                                if (reduceGridMotion || pagerState.currentPage != page ||
+                                                    pagerState.isScrollInProgress
+                                                ) null else Animatable(0f)
+                                            }
+                                            if (albumWave != null) LaunchedEffect(albumWave) {
+                                                albumWave.animateTo(1f, tween(GRID_WAVE_MS, easing = LinearEasing))
                                             }
                                             // The grid shows the derived order, which can lag the setting.
                                             val scrollAlbumsToTopOnSort = rememberScrollToTopOnSort(
@@ -3258,19 +3328,7 @@ private fun AppShell(
                                                 )
                                             }
                                             val albumArtworkKeys = remember(albumSections, indexed) {
-                                                buildList<ArtworkLoadKey?> {
-                                                    albumSections.forEach { section ->
-                                                        if (indexed) add(null) // Full-span section header.
-                                                        section.albums.forEach { album ->
-                                                            add(album.artworkUri?.let { uri ->
-                                                                ArtworkLoadKey(
-                                                                    itemId = "album:${album.key}",
-                                                                    uri = uri,
-                                                                )
-                                                            })
-                                                        }
-                                                    }
-                                                }
+                                                albumRailArtworkKeys(albumSections, albumRail)
                                             }
                                             GridListWithRail(
                                                 gridState = albumsGridState,
@@ -3301,13 +3359,7 @@ private fun AppShell(
                                                             key = { it.key },
                                                             contentType = { "album" },
                                                         ) { album ->
-                                                            val expectedKey = album.artworkUri
-                                                                ?.let { uri ->
-                                                                    ArtworkLoadKey(
-                                                                        itemId = "album:${album.key}",
-                                                                        uri = uri,
-                                                                    )
-                                                                }
+                                                            val expectedKey = remember(album) { album.railArtworkKey() }
                                                             AlbumCard(
                                                                 album = album,
                                                                 railPreview = isPreview,
@@ -3317,7 +3369,10 @@ private fun AppShell(
                                                                     fadeInSpec = null,
                                                                     fadeOutSpec = null,
                                                                     placementSpec = tween(Motion.NAVIGATION_MS, easing = Motion.NavigationEasing),
-                                                                ).gridWave({ albumWave.value }, gridState, album.key),
+                                                                ).then(
+                                                                    if (albumWave == null) Modifier else
+                                                                        Modifier.gridWave({ albumWave.value }, gridState, album.key),
+                                                                ),
                                                                 onArtworkLoadStateChanged =
                                                                     if (isPreview) {
                                                                         null
@@ -3384,23 +3439,10 @@ private fun AppShell(
                                             )
                                             SectionedGroupListWithRail(
                                             onScrubbingChange = { railScrubbing = it },
-                                            names = remember(visibleCatalog.artists) {
-                                                visibleCatalog.artists.map { it.name }
-                                            },
+                                            groups = groups.artists,
                                             artworkKeys = remember(visibleCatalog.artists) {
-                                                visibleCatalog.artists.map { artist ->
-                                                    artist.tracks
-                                                        .firstNotNullOfOrNull { it.artworkUri }
-                                                        ?.let { uri ->
-                                                            ArtworkLoadKey(
-                                                                itemId = stableGroupKey(
-                                                                    "artist",
-                                                                    artist.name,
-                                                                ),
-                                                                uri = uri,
-                                                            )
-                                                        }
-                                                }
+                                                val groups = visibleCatalog.artists
+                                                RailArtworkKeys(groups.size) { groups[it].railArtworkKey() }
                                             },
                                             contentPadding = listPadding,
                                         ) { railPadding, listState, artworkReporter, headers ->
@@ -3418,15 +3460,7 @@ private fun AppShell(
                                                 visibleCatalog.artists,
                                                 key = { _, artist -> stableGroupKey("artist", artist.name) },
                                             ) { rowIndex, artist ->
-                                                val artworkKey = remember(artist) {
-                                                    artist.tracks.firstNotNullOfOrNull { it.artworkUri }
-                                                        ?.let { uri ->
-                                                            ArtworkLoadKey(
-                                                                itemId = stableGroupKey("artist", artist.name),
-                                                                uri = uri,
-                                                            )
-                                                        }
-                                                }
+                                                val artworkKey = remember(artist) { artist.railArtworkKey() }
                                                 Column {
                                                 headers[rowIndex]?.let { CollectionSectionHeader(it) }
                                                 GroupRow(
@@ -3487,23 +3521,10 @@ private fun AppShell(
                                             )
                                             SectionedGroupListWithRail(
                                             onScrubbingChange = { railScrubbing = it },
-                                            names = remember(visibleCatalog.genres) {
-                                                visibleCatalog.genres.map { it.name }
-                                            },
+                                            groups = groups.genres,
                                             artworkKeys = remember(visibleCatalog.genres) {
-                                                visibleCatalog.genres.map { genre ->
-                                                    genre.tracks
-                                                        .firstNotNullOfOrNull { it.artworkUri }
-                                                        ?.let { uri ->
-                                                            ArtworkLoadKey(
-                                                                itemId = stableGroupKey(
-                                                                    "genre",
-                                                                    genre.name,
-                                                                ),
-                                                                uri = uri,
-                                                            )
-                                                        }
-                                                }
+                                                val groups = visibleCatalog.genres
+                                                RailArtworkKeys(groups.size) { groups[it].railArtworkKey() }
                                             },
                                             contentPadding = listPadding,
                                         ) { railPadding, listState, artworkReporter, headers ->
@@ -3521,15 +3542,7 @@ private fun AppShell(
                                                 visibleCatalog.genres,
                                                 key = { _, genre -> stableGroupKey("genre", genre.name) },
                                             ) { rowIndex, genre ->
-                                                val artworkKey = remember(genre) {
-                                                    genre.tracks.firstNotNullOfOrNull { it.artworkUri }
-                                                        ?.let { uri ->
-                                                            ArtworkLoadKey(
-                                                                itemId = stableGroupKey("genre", genre.name),
-                                                                uri = uri,
-                                                            )
-                                                        }
-                                                }
+                                                val artworkKey = remember(genre) { genre.railArtworkKey() }
                                                 Column {
                                                 headers[rowIndex]?.let { CollectionSectionHeader(it) }
                                                 GroupRow(
@@ -3581,10 +3594,14 @@ private fun AppShell(
 
                                         StartPage.FOLDERS -> FoldersPage(
                                             catalog = visibleCatalog,
+                                            treeMemory = folderTree,
+                                            folderRail = groups.folders,
                                             playback = playback,
-                                            active = browsePageVisible && settledTab == StartPage.FOLDERS,
-                                            selectionMode = selectionMode,
-                                            selectedTrackIds = selectedTrackIds,
+                                            active = settledTab == StartPage.FOLDERS && browsePageVisible.value,
+                                            // A selection made on another tab is none of the hidden folders' work.
+                                            selectionMode = selectionMode && settledTab == StartPage.FOLDERS,
+                                            selectedTrackIds =
+                                                if (settledTab == StartPage.FOLDERS) selectedTrackIds else emptySet(),
                                             onSelectionChange = { updateTrackSelection(it) },
                                             onOpenFolder = { folder ->
                                                 openCollection(build = { folder.toSelection() })
@@ -3592,19 +3609,15 @@ private fun AppShell(
                                             onTrackMenu = { sheets.trackMenuRequest = TrackMenuRequest(it) },
                                             currentTrackId = currentTrack?.id,
                                             currentTrackPlaying = currentTrackPlaying,
-                                            currentAccent = browseAccentInk(accent.value),
+                                            currentAccent = browseAccentInk(pageAccent()),
                                             contentPadding = listPadding,
                                             onRailScrubbingChange = { railScrubbing = it },
                                         )
 
                                         }
-                                        } // page rail provider
+                                        } // BrowsePage
                                     } // pager
-                                    PagerAlphabetRail(
-                                        slot = pagerPages.value.getOrNull(pagerState.currentPage)
-                                            ?.let(pageRailSlots::get),
-                                        paging = pagerState.isScrollInProgress,
-                                    )
+                                    PagerAlphabetRail(pagerState, pagerPages.value, pageRailSlots)
                                     }
                                 }
                                 }
@@ -3615,7 +3628,7 @@ private fun AppShell(
 
                     val shuffleAtStart = handControlsAtStart()
                     val showShuffle = !selectionMode && !railScrubbing && !searchOverlayActive && !collectionOverlayActive &&
-                        selectedTab.showsShuffleAll() &&
+                        tabShowsShuffle &&
                         catalog?.songs?.isNotEmpty() == true
                     AnimatedVisibility(
                         visible = showShuffle,
@@ -3690,7 +3703,7 @@ private fun AppShell(
                                 selectedCollection?.let { applySelectedCollection(it) }
                             },
                             artworkModifier = if (
-                                reduceMotion || selectedTab != StartPage.PLAYLISTS ||
+                                reduceMotion || settledTab != StartPage.PLAYLISTS ||
                                 !(selection.routeId.startsWith("playlist:") ||
                                     selection.routeId.startsWith("auto:"))
                             ) {
@@ -3990,7 +4003,8 @@ private fun AppShell(
             // progress: dragged by the finger, settled by a fling, animated by a tap or Back.
             PlayerSheet(
                 expansion = playerExpansion,
-                open = showNowPlaying,
+                quiet = screenQuiet,
+                open = { showNowPlaying },
                 onOpenChange = { opens ->
                     showNowPlaying = opens
                     if (!opens) coverStart.begun = false
@@ -4036,10 +4050,9 @@ private fun AppShell(
                     }
                 },
                 full = { revealed, artworkModifier, onCollapseDrag, onCollapseRelease, onCollapseAbandon ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .inactiveDuringTransition(!showNowPlaying || settingsOverlayActive),
+                InactiveBox(
+                    inactive = { !showNowPlaying || settingsOverlayActive },
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     val queueSource by AppGraph.queueSource.collectAsState()
                     NowPlayingScreen(
@@ -4048,7 +4061,7 @@ private fun AppShell(
                         // Kept composed below the pill once used; it follows playback only while
                         // it is on screen or a finger may be about to bring it there.
                         active = revealed && !showSettings,
-                        ownsBack = showNowPlaying && !showSettings,
+                        ownsBack = { showNowPlaying && !showSettings },
                         parked = !revealed,
                         queueSourceLabel = queueSource?.let { source ->
                             source.name ?: source.kind.fallbackLabelRes()?.let { stringResource(it) }
@@ -4101,6 +4114,7 @@ private fun AppShell(
             // One host above both AnimatedContent branches: collection/search surfaces and the
             // full player otherwise cover the Scaffold-owned host, making Undo technically exist
             // but impossible to see or tap.
+            OwnScope {
             if (!settingsOverlayActive) AppSnackbarHost(
                 hostState = snackbar,
                 modifier = Modifier
@@ -4116,6 +4130,7 @@ private fun AppShell(
                         },
                     ),
             )
+            }
         }
 
         if (sheets.artistChoices.isNotEmpty()) {
@@ -4832,6 +4847,7 @@ private fun AppShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .settingsButtonReveal({ revealProgress.value }, settingsButtonBounds)
+                    .reportsMotionTo(screenQuiet)
                     .inactiveDuringTransition(!settingsVisibilityState.targetState),
             ) {
             SettingsScreen(
@@ -4943,7 +4959,7 @@ private fun AppShell(
                     // Every store is emptied whatever became of the one before it, and the screens are told
                     // below either way: only then is the first failure the answer.
                     val failure = firstFailureOf(
-                        { AppGraph.folderSync.sync.clearingHistory { AppGraph.history.clear() } },
+                        { AppGraph.folderSync.clearingHistory { AppGraph.history.clear() } },
                         { AppGraph.smartImpressionLog?.clear() },
                         { AppGraph.forgetSmartPresses() },
                         { AppGraph.forgetFavoriteTimes() },
@@ -5012,6 +5028,9 @@ private class SmartEligible(
     private val exclusions: SmartExclusionState?,
     val tracks: List<TrackDescriptor>,
 ) {
+    // Prepared on the worker with the exclusions. Indexing always covers the full source.
+    val libraryIds = source?.idList().orEmpty()
+
     fun isFor(current: List<TrackDescriptor>?, state: SmartExclusionState): Boolean = source === current && exclusions == state
 
     companion object {
@@ -5049,4 +5068,65 @@ internal fun SmartExclusionState.hidesFromSmart(): (TrackDescriptor) -> Boolean 
 internal fun knownArtistCheck(): ((String) -> Boolean)? {
     val entities = AppGraph.musicEntities
     return if (entities.isAvailable) { name -> entities.resolve(name).isNotEmpty() } else null
+}
+
+/**
+ * [accent] for one browse page, following its fade only while the page can be seen. Visited pages stay
+ * composed, and a hidden one that followed it would redraw (the Map: every dot) on each frame of the fade.
+ */
+@Composable
+private fun rememberPageAccent(
+    pager: PagerState,
+    index: Int,
+    accent: State<TrackAccent>,
+    covered: State<Boolean>,
+): () -> TrackAccent = remember(pager, index, accent, covered) {
+    val seen = derivedStateOf {
+        !covered.value && abs(index - pager.currentPage - pager.currentPageOffsetFraction) < 1f
+    };
+    { if (seen.value) accent.value else Snapshot.withoutReadObservation { accent.value } }
+}
+
+/** Only the selected page exposes its rows to focus, accessibility and impression tracking. */
+@Composable
+private fun BrowsePage(
+    pager: PagerState,
+    index: Int,
+    tab: StartPage,
+    slot: PageRailSlot,
+    visible: State<Boolean>,
+    quiet: ScreenQuiet,
+    content: @Composable () -> Unit,
+) {
+    // Do not start a list, its image requests or any page effects on the pager's own
+    // prefetch: that lands on the frames of a swipe. A list beside the settled page is
+    // prepared while the screen is still instead. Keep each visited viewport until its tab is removed or the pager leaves.
+    var visited by remember(pager, tab) { mutableStateOf(pager.currentPage == index) }
+    if (!visited) {
+        val entering by remember(pager, index) {
+            derivedStateOf { abs(index - pager.currentPage - pager.currentPageOffsetFraction) < 1f }
+        }
+        if (!entering) {
+            val beside by remember(pager, index) { derivedStateOf { abs(index - pager.settledPage) == 1 } }
+            if (beside && tab.preparedAhead) LaunchedEffect(quiet) { quiet.prepare { visited = true } }
+            return
+        }
+        SideEffect { visited = true }
+    }
+    val current by remember(pager, index) { derivedStateOf { pager.currentPage == index } }
+    val covered = LocalEndlessMotionHeld.current
+    // One state for the page's whole life: a new one would recompose everything below the static local.
+    val held = remember(pager, index, covered) { derivedStateOf { !visible.value || !current || covered.value } }
+    var focused by remember { mutableStateOf(false) }
+    ReleaseFocusWhile(focused && !current)
+    Box(
+        Modifier.fillMaxSize()
+            .focusProperties { onEnter = { if (!current) cancelFocusChange() } }
+            .onFocusChanged { focused = it.hasFocus }
+            .focusGroup()
+            // With everything in it: hideFromAccessibility() hides one node and leaves VoiceOver the sort pill beside the list.
+            .then(if (current) Modifier else Modifier.clearAndSetSemantics { }),
+    ) {
+        CompositionLocalProvider(LocalPageRailSlot provides slot, LocalEndlessMotionHeld provides held, content = content)
+    }
 }

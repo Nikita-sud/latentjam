@@ -111,7 +111,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -242,9 +241,10 @@ internal class QueueIdentitySnapshot internal constructor(
 )
 
 internal fun queueIdentitySnapshot(queue: List<TrackDescriptor>): QueueIdentitySnapshot {
-    val seen = HashSet<TrackId>()
+    // Use the same strings as the row keys, without boxing a TrackId for every queue entry.
+    val seen = HashSet<String>()
     for (track in queue) {
-        if (!seen.add(track.id)) return QueueIdentitySnapshot(hasDuplicateTrackIds = true)
+        if (!seen.add(track.id.value)) return QueueIdentitySnapshot(hasDuplicateTrackIds = true)
     }
     return QueueIdentitySnapshot(hasDuplicateTrackIds = false)
 }
@@ -253,7 +253,10 @@ internal fun queueIdentitySnapshot(queue: List<TrackDescriptor>): QueueIdentityS
  * Lyrics as read for one song ([source]) under one revision of the granted lyrics folders. The
  * player keeps only the last read; it stays valid for its song even while other songs go by.
  */
-internal class LyricsReading(val source: Any?, val revision: Any?, val lyrics: Lyrics?)
+internal class LyricsReading(val source: Any?, val revision: Any?, val lyrics: Lyrics?) {
+    // The seek preview and the sheet share one index, prepared off Main with the read.
+    val timeline = lyrics?.takeIf { it.synced }?.let { LyricsTimeline(it.lines) }
+}
 
 /** The lyrics to show for [source]: the last read if it was for this song, otherwise none yet. */
 internal fun LyricsReading?.lyricsFor(source: Any?): Lyrics? =
@@ -324,7 +327,7 @@ fun NowPlayingScreen(
     onOpenEqualizer: (() -> Unit)? = null,
     active: Boolean = true,
     /** Back closes the player only while it is the open surface, not while merely shown. */
-    ownsBack: Boolean = active,
+    ownsBack: () -> Boolean = { active },
     /**
      * The player has closed all the way and waits hidden below the pill. It stays composed, so this
      * is where it forgets what a fresh player would not show: an expanded queue, a turned cover, a
@@ -374,6 +377,7 @@ fun NowPlayingScreen(
     // answer it already had.
     var lyricsReading by remember { mutableStateOf<LyricsReading?>(null) }
     val lyrics = lyricsReading.lyricsFor(lyricsSource)
+    val timeline = if (lyrics != null) lyricsReading?.timeline else null
     val lyricsReadComplete = lyricsReading.readFor(lyricsSource)
     var showLyrics by remember(lyricsSource) { mutableStateOf(false) }
     val reduceMotion = rememberReduceMotion()
@@ -413,12 +417,15 @@ fun NowPlayingScreen(
         val track = currentTrack ?: return@LaunchedEffect
         if (!lyricsReading.needsReading(lyricsSource, lyricsSources, active)) return@LaunchedEffect
         delay(LYRICS_PROBE_DELAY_MS)
-        val read = readLyrics(track)?.takeIf { read -> read.lines.any { it.text.isNotBlank() } }
-        lyricsReading = LyricsReading(source = lyricsSource, revision = lyricsSources, lyrics = read)
+        val read = readLyrics(track)
+        lyricsReading = withContext(Dispatchers.Default) {
+            val lyrics = read?.takeIf { it.lines.any { line -> line.text.isNotBlank() } }
+            LyricsReading(source = lyricsSource, revision = lyricsSources, lyrics = lyrics)
+        }
     }
     // While lyrics are open, the modal sheet owns Back so it can finish its exit before the parent
     // removes it. Otherwise Back collapses the full player as usual.
-    PlatformBackHandler(enabled = ownsBack && !showLyrics, onBack = onClose)
+    OwnScope { PlatformBackHandler(enabled = ownsBack() && !showLyrics, onBack = onClose) }
     // Once it is parked below the pill, out of sight, the player forgets what a fresh player
     // would not show. Not at the start of the close: an expanded queue would visibly drop while
     // the player shrinks.
@@ -447,17 +454,11 @@ fun NowPlayingScreen(
             val backdropUri = now.track?.artworkUri
                 ?.takeIf { LocalAppearance.current.playerBackground == PlayerBackground.BLURRED_COVER }
             var backdropShown by remember(backdropUri) { mutableStateOf(false) }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .then(
-                        // A track without a cover keeps the cloud, so the player never goes flat.
-                        if (backdropUri == null || !backdropShown) {
-                            Modifier.playerCloud(accent = accent, playing = active && now.isPlaying)
-                        } else Modifier,
-                    ),
-            ) {
+            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                // Isolate the drifting cloud's draw invalidations from the controls above it.
+                if (backdropUri == null || !backdropShown) {
+                    Spacer(Modifier.matchParentSize().graphicsLayer().playerCloud(accent, active && now.isPlaying))
+                }
                 if (backdropUri != null) {
                     PlayerCoverBackdrop(backdropUri, Modifier.matchParentSize(), onShownChange = { backdropShown = it })
                 }
@@ -824,7 +825,7 @@ fun NowPlayingScreen(
                                         .height(if (compact) 8.dp else 12.dp),
                                 )
 
-                                PlayerSeekBar(playback = playback, durationMs = now.durationMs, lyrics = lyrics, active = active)
+                                PlayerSeekBar(playback = playback, durationMs = now.durationMs, timeline = timeline, active = active)
 
                                 // The transport follows the time labels directly: the labels sit at the
                                 // edges and the play button in the middle, so nothing touches. What matters
@@ -1066,6 +1067,7 @@ fun NowPlayingScreen(
             PlayerLyricsSheet(
                 track = shownTrack,
                 lyrics = lyrics,
+                timeline = timeline,
                 loading = !lyricsReadComplete,
                 playback = playback,
                 active = active,
@@ -1166,6 +1168,7 @@ private fun AdaptivePlayerContent(
 private fun PlayerLyricsSheet(
     track: TrackDescriptor,
     lyrics: Lyrics?,
+    timeline: LyricsTimeline?,
     loading: Boolean,
     playback: PlaybackController,
     active: Boolean,
@@ -1197,10 +1200,10 @@ private fun PlayerLyricsSheet(
         sheetState = sheetState,
         sheetGesturesEnabled = !dismissalInFlight,
     ) {
-        if (contentState == PlayerLyricsContentState.AVAILABLE && lyrics != null && lyrics.synced) {
+        if (contentState == PlayerLyricsContentState.AVAILABLE && timeline != null) {
             SyncedLyricsBody(
                 track = track,
-                lyrics = lyrics,
+                timeline = timeline,
                 playback = playback,
                 active = active,
                 reduceMotion = reduceMotion,
@@ -1249,7 +1252,7 @@ private fun PlayerLyricsSheet(
                                     // The outgoing AVAILABLE subtree can live for one final frame
                                     // if its parent is disposed during a source change; keep that
                                     // frame drawable without asserting against the newer state.
-                                    text = lyrics?.text.orEmpty(),
+                                    text = remember(lyrics) { lyrics?.text.orEmpty() },
                                     style = MaterialTheme.typography.bodyLarge.metadata(),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(end = 12.dp),
@@ -1321,7 +1324,7 @@ private fun LyricsSheetHeader(
 @Composable
 private fun SyncedLyricsBody(
     track: TrackDescriptor,
-    lyrics: Lyrics,
+    timeline: LyricsTimeline,
     playback: PlaybackController,
     active: Boolean,
     reduceMotion: Boolean,
@@ -1330,38 +1333,13 @@ private fun SyncedLyricsBody(
 ) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val positionMs by remember(playback) {
-        playback.state.map { it.positionMs }.distinctUntilChanged()
-    }.collectPlayerState(playback.state.value.positionMs, active)
-    val isPlaying by remember(playback) {
-        playback.state.map { it.isPlaying }.distinctUntilChanged()
-    }.collectPlayerState(playback.state.value.isPlaying, active)
-    var shownPositionMs by remember { mutableLongStateOf(positionMs) }
-    LaunchedEffect(positionMs, isPlaying, lifecycle, active) {
-        shownPositionMs = positionMs
-        if (!isPlaying || !active) return@LaunchedEffect
+    val lines = timeline.lines
+    var lit by remember(playback, timeline) { mutableStateOf(timeline.litAt(playback.state.value.positionMs)) }
+    LaunchedEffect(playback, timeline, lifecycle, active) {
+        if (!active) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            // A suspended sheet must anchor to the current playhead on return, not interpolate
-            // all of the time spent in the background from its last visible frame.
-            val anchor = playback.state.value.positionMs
-            val since = TimeSource.Monotonic.markNow()
-            shownPositionMs = anchor
-            while (true) {
-                delay(LYRICS_TICK_MS)
-                shownPositionMs = anchor + since.elapsedNow().inWholeMilliseconds
-            }
+            timeline.followPlayhead(playback.state) { lit = it }
         }
-    }
-    val lines = lyrics.lines
-    val timeline = remember(lines) { LyricsTimeline(lines) }
-    // The lit rows, and the first of them: what the view follows.
-    val lit by remember(timeline) {
-        derivedStateOf { timeline.litAt(shownPositionMs) }
-    }
-    // A state of its own, read inside the follower's snapshotFlow: a plain value there would be the one of the
-    // composition that started the follower, and the view would stop following.
-    val activeIndex by remember(timeline) {
-        derivedStateOf { if (lit.isEmpty()) -1 else lit.first }
     }
 
     val listState = rememberLazyListState()
@@ -1369,11 +1347,11 @@ private fun SyncedLyricsBody(
     var lastTouch by remember { mutableStateOf<TimeMark?>(null) }
     // A screen reader and a keyboard move the list without a touch; that is reading ahead all the same.
     val readingScrolls = remember { LyricsReadingScrolls { lastTouch = TimeSource.Monotonic.markNow() } }
-    LaunchedEffect(listState, reduceMotion, timeline) {
+    LaunchedEffect(listState, reduceMotion, playback, timeline) {
         followLyrics(
             requests = snapshotFlow {
                 LyricsFollowRequest(
-                    activeIndex = activeIndex,
+                    activeIndex = if (lit.isEmpty()) -1 else lit.first,
                     interacting = touching,
                     interactionEndedAt = lastTouch,
                     viewportHeight = listState.layoutInfo.viewportSize.height,
@@ -1433,7 +1411,7 @@ private fun SyncedLyricsBody(
             LyricsSheetHeader(track = track, dismissEnabled = dismissEnabled, onDismiss = onDismiss)
         }
         itemsIndexed(items = lines, key = { index, _ -> index }, contentType = { _, _ -> "lyric-line" }) { index, line ->
-            val active = index in lit
+            val active by remember(index, playback, timeline) { derivedStateOf { index in lit } }
             val color by animateColorAsState(
                 targetValue = if (active) {
                     MaterialTheme.colorScheme.onSurface
@@ -1467,8 +1445,6 @@ private fun SyncedLyricsBody(
         }
     }
 }
-
-private const val LYRICS_TICK_MS = 120L
 
 /** How far the queue sheet has left its peek before its rows count as seen. */
 private const val QUEUE_SEEN_FRACTION = 0.01f
@@ -1707,7 +1683,7 @@ private fun RepeatButton(mode: RepeatMode, onClick: () -> Unit) {
  */
 @Composable
 private fun QueueRow(
-    /** Read by the current row alone, so the accent's cross-fade recomposes no other row. */
+    /** Read by the current title and bars while drawing, even while the sheet is peeking. */
     accent: () -> TrackAccent,
     track: TrackDescriptor,
     isCurrent: Boolean,
@@ -1730,7 +1706,7 @@ private fun QueueRow(
     isContinuation: Boolean = false,
 ) {
     val reduceMotion = rememberReduceMotion()
-    val accentInk = if (isCurrent) browseAccentInk(accent()) else Color.Unspecified
+    val accentInk = if (isCurrent) browseAccentInk(remember(accent) { derivedStateOf { accent() } }) else null
     val artworkAlpha by animateFloatAsState(
         targetValue = if (isPlayed) 0.6f else 1f,
         animationSpec = tween(
@@ -1763,11 +1739,11 @@ private fun QueueRow(
             Artwork(uri = track.artworkUri, size = 44.dp, cornerRadius = 12.dp)
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title ?: stringResource(Res.string.track_untitled),
-                style = MaterialTheme.typography.bodyMedium.metadata(),
-                fontWeight = FontWeight.Normal,
-                color = if (isCurrent) accentInk else MaterialTheme.colorScheme.onSurface,
+            val onSurface = MaterialTheme.colorScheme.onSurface
+            BasicText(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.metadata().copy(fontWeight = FontWeight.Normal),
+                color = { accentInk?.invoke() ?: onSurface },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1788,7 +1764,7 @@ private fun QueueRow(
                 )
             }
         }
-        if (isCurrent) PlayingBars(isPlaying = isPlaying, tint = accentInk)
+        if (accentInk != null) PlayingBars(isPlaying = isPlaying, tint = accentInk)
         track.durationMs?.let { duration ->
             Text(
                 text = formatDuration(duration),
@@ -1815,7 +1791,7 @@ private fun QueueRow(
  * without a second icon.
  */
 @Composable
-private fun PlayingBars(isPlaying: Boolean, tint: Color) {
+private fun PlayingBars(isPlaying: Boolean, tint: () -> Color) {
     val reduceMotion = rememberReduceMotion()
     Row(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1829,7 +1805,7 @@ private fun PlayingBars(isPlaying: Boolean, tint: Color) {
                         .width(3.dp)
                         .fillMaxHeight(0.45f)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(tint),
+                        .drawBehind { drawRect(tint()) },
                 )
             }
         } else {
@@ -1857,7 +1833,7 @@ private fun PlayingBars(isPlaying: Boolean, tint: Color) {
                             scaleY = fraction
                         }
                         .clip(RoundedCornerShape(2.dp))
-                        .background(tint),
+                        .drawBehind { drawRect(tint()) },
                 )
             }
         }
@@ -1896,7 +1872,14 @@ private fun QueueSheetContent(
     )
     val latestCurrentIndex by rememberUpdatedState(currentIndex)
     LaunchedEffect(scrollToCurrentKey) {
-        if (latestCurrentIndex >= 0) listState.scrollToItem(latestCurrentIndex)
+        // The initial position is already set above. Avoid a second synchronous measurement
+        // when opening the player with the queue still at that position.
+        val target = latestCurrentIndex
+        if (target < 0) return@LaunchedEffect
+        if (!listState.isScrollInProgress && listState.firstVisibleItemIndex == target &&
+            listState.firstVisibleItemScrollOffset == 0
+        ) return@LaunchedEffect
+        listState.scrollToItem(target)
     }
     val haptics = LocalHapticFeedback.current
     val reduceMotion = rememberReduceMotion()

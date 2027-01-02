@@ -111,6 +111,18 @@ class ForYouTodayTest {
     }
 
     @Test
+    fun aShortReturnToALongRecordingKeepsItsPlace() {
+        val left = event("a", 3).copy(playedMs = 1_800_000, trackDurationMs = 7_200_000)
+        val back = left.copy(startedAtMs = now - 2 * day, playedMs = 1_820_000, listenedMs = 20_000, skipped = true)
+        val again = back.copy(startedAtMs = now - day, playedMs = 1_825_000, listenedMs = 5_000)
+        for (events in listOf(listOf(back, left), listOf(again, back, left))) {
+            val page = ForYouBuilder.build(library.values.toList(), emptyMap(), events, now, localDayOf = { it / day })
+            assertEquals(TrackId("a"), page.hero?.track?.id)
+            assertEquals(events.first().playedMs, page.hero?.resumeAtMs)
+        }
+    }
+
+    @Test
     fun absentOrUnattributedHistoryLeavesTheExistingFallbackInCharge() {
         assertTrue(select(emptyList()).isEmpty())
         assertTrue(select(listOf(event("b", 2, null), event("a", 1, ListenStart.REPEAT))).isEmpty())

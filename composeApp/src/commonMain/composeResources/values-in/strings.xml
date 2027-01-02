@@ -175,6 +175,7 @@
     <string name="search_sound_placeholder">Deskripsikan suara atau suasana</string>
     <string name="search_sound_hint">Coba “piano lembut” atau “orkestra epik”</string>
     <string name="search_sound_unavailable">Pencarian berdasarkan suara memerlukan lagu yang sudah dianalisis SMART.</string>
+    <string name="search_sound_failed">Pencarian berdasarkan suara gagal kali ini.</string>
     <string name="search_placeholder">Lagu, artis, atau lirik</string>
     <string name="cd_close_search">Tutup pencarian</string>
     <string name="cd_clear_query">Hapus teks pencarian</string>
@@ -567,11 +568,11 @@
     <string name="settings_licenses">Lisensi sumber terbuka</string>
     <string name="settings_licenses_body">Pemberitahuan untuk LatentJam, model bawaan, dan perangkat lunak pihak ketiga</string>
     <string name="settings_license_models">Model audio dan SMART</string>
-    <string name="settings_license_models_body">Bobot audio MobileNetV4 buatan LatentJam berlisensi Apache-2.0. Model student memakai timm (Apache-2.0) dan didistilasi dari EfficientAT (MIT, hak cipta © 2022 Florian Schmid).</string>
+    <string name="settings_license_models_body">Bobot audio MobileNetV4 buatan LatentJam berlisensi Apache-2.0. Pelatihan menggunakan timm (Apache-2.0) dan keluaran EfficientAT MN10 (kode berlisensi MIT, © 2022 Florian Schmid), Meta PE-AV Large dan LAION CLAP2-L (keduanya berlisensi Apache-2.0).</string>
     <string name="settings_license_text_model">Model teks</string>
     <string name="settings_license_text_model_body">Enkoder teks bawaan dan kosakatanya dilatih oleh LatentJam untuk meniru sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0) dan berlisensi Apache-2.0.</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">Inferensi model di perangkat memakai Microsoft ONNX Runtime dengan Lisensi MIT. Hak cipta © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">Aplikasi ini menjalankan model di perangkat dengan lj-infer yang berlisensi Apache 2.0. ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz dan Wikidata</string>
     <string name="settings_license_aliases_body">Data pencarian alias artis bawaan berasal dari MusicBrainz dan Wikidata dan disediakan dengan CC0.</string>
     <string name="settings_license_libraries">Pustaka pihak ketiga</string>

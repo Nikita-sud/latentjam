@@ -4,6 +4,12 @@
  */
 package io.github.nikitasud.latentjam.app
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import java.util.concurrent.CountDownLatch
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -212,6 +218,25 @@ internal class TemporaryTrackCopyWorkTest {
     }
 
     @Test
+    fun `a call that cannot be stopped holds nobody`() = runBlocking {
+        val since = System.nanoTime()
+        fun now() = (System.nanoTime() - since) / 1_000_000
+        val hangs = CountDownLatch(1)
+        try {
+            withContext(Dispatchers.IO) {
+                assertFailsWith<IOException> {
+                    withStallWatch(100, 10, ::now, { 0L }, stop = { }, graceMs = 50) { hangs.await() }
+                }
+                val asker = launch { withStallWatch(60_000, 10, ::now, { 0L }, stop = { }) { hangs.await() } }
+                delay(50)
+                withTimeout(5_000) { asker.cancelAndJoin() }
+            }
+        } finally {
+            hangs.countDown()
+        }
+    }
+
+    @Test
     fun `cancelling the asker closes what is being read`() = runTest {
         var stopped = 0
         val job = launch {
@@ -224,5 +249,36 @@ internal class TemporaryTrackCopyWorkTest {
         job.cancelAndJoin()
         assertEquals(1, stopped)
         assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun `what was made for an asker who left is handed back to be deleted`() = runTest {
+        val undelivered = mutableListOf<String>()
+        suspend fun copy(made: CompletableDeferred<String>) = withStallWatch(
+            limitMs = 60_000, checkMs = 1_000, now = { 0L }, lastProgress = { 0L }, stop = {},
+            onUndelivered = { undelivered += it },
+        ) { withContext(NonCancellable) { made.await() } }
+
+        // The copy ends after the asker has gone.
+        val late = CompletableDeferred<String>()
+        val first = launch { copy(late) }
+        runCurrent()
+        first.cancelAndJoin()
+        late.complete("late")
+        runCurrent()
+        assertEquals(listOf("late"), undelivered)
+
+        // It has ended, and the asker is cancelled before hearing of it.
+        val made = CompletableDeferred<String>()
+        val second = launch { copy(made) }
+        runCurrent()
+        made.complete("unheard")
+        second.cancelAndJoin()
+        runCurrent()
+        assertEquals(listOf("late", "unheard"), undelivered)
+
+        val heard = CompletableDeferred("heard")
+        assertEquals("heard", copy(heard))
+        assertEquals(listOf("late", "unheard"), undelivered)
     }
 }

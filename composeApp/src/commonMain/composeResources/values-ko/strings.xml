@@ -169,6 +169,7 @@
     <string name="search_sound_placeholder">소리나 분위기를 설명해 주세요</string>
     <string name="search_sound_hint">‘잔잔한 피아노’ 또는 ‘웅장한 오케스트라’를 입력해 보세요</string>
     <string name="search_sound_unavailable">소리로 검색하려면 SMART로 분석한 곡이 필요합니다.</string>
+    <string name="search_sound_failed">이번에는 소리로 검색하지 못했습니다.</string>
     <string name="search_placeholder">곡, 아티스트 또는 가사</string>
     <string name="cd_close_search">검색 닫기</string>
     <string name="cd_clear_query">검색어 지우기</string>
@@ -561,11 +562,11 @@
     <string name="settings_licenses">오픈 소스 라이선스</string>
     <string name="settings_licenses_body">LatentJam, 번들 모델 및 타사 소프트웨어 고지</string>
     <string name="settings_license_models">오디오 및 SMART 모델</string>
-    <string name="settings_license_models_body">LatentJam이 만든 MobileNetV4 오디오 가중치는 Apache-2.0입니다. 학생 모델은 timm(Apache-2.0)을 사용하며 EfficientAT에서 증류되었습니다(MIT, 저작권 © 2022 Florian Schmid).</string>
+    <string name="settings_license_models_body">LatentJam이 만든 MobileNetV4 오디오 가중치는 Apache-2.0입니다. 학습에는 timm(Apache-2.0)과 EfficientAT MN10(코드는 MIT 라이선스, © 2022 Florian Schmid), Meta PE-AV Large 및 LAION CLAP2-L(두 모델 모두 Apache-2.0)의 출력을 사용했습니다.</string>
     <string name="settings_license_text_model">텍스트 모델</string>
     <string name="settings_license_text_model_body">번들 텍스트 인코더와 어휘는 sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0)를 재현하도록 LatentJam이 학습시켰으며 Apache-2.0입니다.</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">기기 내 모델 추론은 MIT 라이선스의 Microsoft ONNX Runtime을 사용합니다. 저작권 © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">이 앱은 Apache 2.0 라이선스가 적용된 lj-infer로 기기에서 모델을 실행합니다. ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz 및 Wikidata</string>
     <string name="settings_license_aliases_body">번들 아티스트 별칭 검색 데이터는 MusicBrainz 및 Wikidata에서 파생되며 CC0으로 제공됩니다.</string>
     <string name="settings_license_libraries">타사 라이브러리</string>

@@ -250,7 +250,7 @@ object AppGraph {
                     listeningHistoryModule(),
                     syncPlaceModule(),
                     module {
-                        // Local S384-C audio (QAT, Q4 projections in blocks of 32) and optional text.
+                        // The fp_window audio encoder (QAT, Q4 projections in blocks of 32) and optional text.
                         single {
                             SmartEngineConfig(
                                 modelLocator = "ml/mnv4_audio.onnx",
@@ -535,10 +535,13 @@ object AppGraph {
         )
     }
 
+    /** Runs [work], which the listener waits for, while no song's hearts, rows and listens are on their way to another. */
+    internal suspend fun <T> editingLibrary(work: suspend () -> T): T = folderSync.first { libraryEdits.withLock { work() } }
+
     /** Runs a restore apart from sync, which is told that what a replacing one left out was not taken out by the listener. */
-    internal suspend fun <T> restoring(mode: LocalBackupRestoreMode, restore: suspend () -> T): T {
+    internal suspend fun <T> restoring(mode: LocalBackupRestoreMode, restore: suspend () -> T): T = folderSync.first {
         folderSync.sync.noteEdits()
-        return libraryEdits.withLock {
+        libraryEdits.withLock {
             if (mode == LocalBackupRestoreMode.REPLACE) folderSync.sync.replacingLocked()
             try {
                 restore()
@@ -938,7 +941,7 @@ object AppGraph {
                     tracks = tracks,
                     stage = engine::stageMetadataVectors,
                     checkpoint = engine::persistPendingAnalysis,
-                    pause = { delay(AUTOMATIC_INDEX_YIELD_MS) },
+                    pause = { worked -> delay(metadataPauseMs(worked)) },
                 )
                 mutableAutomaticIndexing.value = mutableAutomaticIndexing.value.copy(
                     metadataReady = true,
@@ -1663,22 +1666,31 @@ internal const val AUTOMATIC_INDEX_YIELD_MS = 75L
 internal const val METADATA_CHECKPOINT_TRACKS = 2_048
 
 /**
+ * How long step 3 rests after a chunk that took [workedMs]: as long as it worked, so a slow phone keeps half its time
+ * free, and no longer than between two audio chunks. A chunk takes a few milliseconds on most phones, and a fixed 75 ms
+ * after each kept a library of 5,000 songs waiting 47 seconds before its first song was analysed.
+ */
+internal fun metadataPauseMs(workedMs: Long): Long = workedMs.coerceIn(1L, AUTOMATIC_INDEX_YIELD_MS)
+
+/**
  * Step 3 of a pass: the metadata (text) vector of every track, staged in chunks and checkpointed at
  * [checkpointTracks], with a last checkpoint for the short final window. [stage] returns how many vectors it added;
- * [pause] follows a chunk that added any.
+ * [pause] follows a chunk that added any, and is told how many milliseconds the chunk took.
  */
 internal suspend fun stageMetadataInChunks(
     tracks: List<TrackDescriptor>,
     stage: suspend (List<TrackDescriptor>) -> Int,
     checkpoint: suspend () -> Unit,
-    pause: suspend () -> Unit,
+    pause: suspend (workedMs: Long) -> Unit,
     checkpointTracks: Int = METADATA_CHECKPOINT_TRACKS,
 ) {
     val cadence = AutomaticIndexCheckpointCadence(tracksPerCheckpoint = checkpointTracks)
     tracks.chunked(AUTOMATIC_INDEX_CHUNK_SIZE).forEach { chunk ->
+        val started = TimeSource.Monotonic.markNow()
         val added = stage(chunk)
+        val worked = started.elapsedNow().inWholeMilliseconds
         cadence.afterBatch(chunk.size, checkpoint)
-        if (added > 0) pause()
+        if (added > 0) pause(worked)
     }
     cadence.flush(checkpoint)
 }

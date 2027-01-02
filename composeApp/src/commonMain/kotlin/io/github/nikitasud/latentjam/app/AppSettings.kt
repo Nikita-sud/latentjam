@@ -554,10 +554,6 @@ interface AppSettings {
     val lockPlayerOverlayNoticeShown: StateFlow<Boolean> get() = DEFAULT_LOCK_SCREEN_PLAYER
     fun setLockPlayerOverlayNoticeShown(shown: Boolean) {}
 
-    /** The notice that the next version needs a reinstall was answered ([ReinstallNotice]). Of this device: no backup has it. */
-    val reinstallNoticeSeen: StateFlow<Boolean> get() = DEFAULT_LOCK_SCREEN_PLAYER
-    fun setReinstallNoticeSeen(seen: Boolean) {}
-
     /** The Tracks tab's order. */
     val songSort: StateFlow<SortChoice<SongSort>>
     fun setSongSort(choice: SortChoice<SongSort>)

@@ -114,6 +114,14 @@ internal fun ReleaseFocusWhile(covered: Boolean) {
     LaunchedEffect(covered) { if (covered) focusManager.clearFocus(force = true) }
 }
 
+/**
+ * [content] in a recomposition scope of its own. Boxes, columns and plain reads all belong to the
+ * composable they are written in; a state that flips as a movement starts must be read in here, or
+ * that frame re-runs the whole caller. [content] itself is re-run with it, so nothing large goes inside.
+ */
+@Composable
+internal fun OwnScope(content: @Composable () -> Unit) = content()
+
 /** Standard enter for content that arrives in place (sections, pages, results). */
 @Composable
 internal fun motionAppearEnter(): EnterTransition {

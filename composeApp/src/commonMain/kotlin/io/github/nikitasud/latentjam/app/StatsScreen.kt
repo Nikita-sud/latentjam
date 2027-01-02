@@ -192,6 +192,7 @@ import io.github.nikitasud.latentjam.library.AutoPlaylistKind
 import io.github.nikitasud.latentjam.library.tags.GenreTags
 import io.github.nikitasud.latentjam.history.epochMillis
 import io.github.nikitasud.latentjam.history.localTimePoint
+import io.github.nikitasud.latentjam.history.localZoneId
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
 import kotlin.math.roundToInt
@@ -274,6 +275,9 @@ internal class PeriodLoad(
     fun shownFor(selection: Any): PeriodLoad = PeriodLoad(selection, overview, insights, logEmpty)
 }
 
+/** The day statistics are of, and the zone its borders and hours are in: a journey can change that within one day. */
+internal data class StatsDay(val epochDay: Long, val zone: String)
+
 /**
  * What the Statistics page last computed, kept above the page. The root pager composes only the
  * page on screen, so the page is disposed whenever it is swiped away; without this every return
@@ -290,7 +294,7 @@ internal class StatsMemory {
      */
     class Inputs(
         val historyRevision: Long,
-        val localDay: Long,
+        val localDay: StatsDay,
         val playlists: Any?,
         val favorites: Any?,
         /** The SMART library the strong links were read from (sections 1 and 3 only), by identity as well. */
@@ -383,8 +387,8 @@ internal fun ListeningStatsSettings(
     // "Today" rolls over at local midnight while the page stays open, and is read anew when the listener comes back
     // to it: nothing is watched while the page is out of sight or the app in the background.
     val inForeground = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
-    val localDay by produceState(localTimePoint(epochMillis()).epochDay, active, inForeground) {
-        if (active && inForeground) followLocalDay(::epochMillis) { value = it }
+    val localDay by produceState(StatsDay(localTimePoint(epochMillis()).epochDay, localZoneId()), active, inForeground) {
+        if (active && inForeground) followLocalDay(::epochMillis) { value = StatsDay(it, localZoneId()) }
     }
     val selection = remember(history, period, tracks) { Any() }
     // A return to the page shows what it last showed at once; the effects below refresh it only
@@ -602,7 +606,7 @@ internal fun ListeningStatsSettings(
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(2.dp)) {
-                    if (dimmed || (periodShown == null && !periodFailed)) {
+                    if (active && (dimmed || (periodShown == null && !periodFailed))) {
                         AppLinearProgress(Modifier.fillMaxWidth())
                     }
                 }

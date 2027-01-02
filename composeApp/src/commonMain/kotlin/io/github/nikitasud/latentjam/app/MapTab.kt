@@ -7,6 +7,8 @@ package io.github.nikitasud.latentjam.app
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.SnackbarHostState
 import io.github.nikitasud.latentjam.smart.associateById
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
 import io.github.nikitasud.latentjam.app.generated.resources.indexing_notification_progress_eta
@@ -81,6 +83,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -93,6 +97,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.layout
@@ -168,6 +173,7 @@ import org.jetbrains.compose.resources.stringResource
  */
 internal class MapPageGeometry(
     val dotIndex: MapDotIndex,
+    val labelDensity: MapLabelDensity,
     val centroids: List<Pair<Int, Offset>>,
     val macroLabels: List<MapMacroLabel>,
     val outsideRegionCount: Int,
@@ -184,12 +190,45 @@ data class MapPage(
     // The page cache retains these across tab returns and history updates so the UI thread
     // never recomputes spatial indices, centroids, or macro labels after each track playback.
     internal val dotIndex: MapDotIndex by lazy { precomputed?.dotIndex ?: MapDotIndex(dots) }
+    internal val labelDensity: MapLabelDensity by lazy { precomputed?.labelDensity ?: MapLabelDensity(dots) }
     internal val centroids: List<Pair<Int, Offset>> by lazy { precomputed?.centroids ?: largestRegionCentroids(this, limit = Int.MAX_VALUE) }
     internal val macroLabels: List<MapMacroLabel> by lazy { precomputed?.macroLabels ?: buildMapMacroLabels(regions, centroids) }
     internal val outsideRegionCount: Int by lazy { precomputed?.outsideRegionCount ?: dots.count { !it.claimed } }
 
+    // A single UI-thread entry survives disposal of the pager item. History changes create
+    // a fresh MapPage even when its geometry is reused, so a new lens never sees old counts.
+    private var lastVisuals: MapDotVisuals? = null
+
+    internal fun dotVisuals(lens: MapLens, dotSelection: Int, density: Float): MapDotVisuals {
+        lastVisuals?.let {
+            if (it.lens == lens && it.selection == dotSelection && it.density == density) return it
+        }
+        val paletteIndices = IntArray(dots.size)
+        val radiiPx = FloatArray(dots.size)
+        // Small libraries get larger marks. The dense overview scale is applied at draw time.
+        val sizeScale = if (dots.size < 80) 1.45f else 1f
+        dots.forEachIndexed { index, dot ->
+            val ink = MapLenses.ink(
+                lens = lens,
+                dot = dot,
+                selectedRegion = dotSelection,
+                maxPlays = listening.maxPlays,
+            )
+            paletteIndices[index] = when (ink) {
+                MapInk.Neutral -> 0
+                MapInk.Accent -> 1
+                is MapInk.Ramp -> 2 + ink.step
+                is MapInk.WarmRamp -> 2 + MapLenses.RAMP_STEPS + ink.step
+            }
+            radiiPx[index] = MapLenses.radius(lens, dot, dotSelection) * sizeScale * density
+        }
+        return MapDotVisuals(
+            lens, dotSelection, density, MapDotLayers(dots, lens, dotSelection), paletteIndices, radiiPx,
+        ).also { lastVisuals = it }
+    }
+
     internal fun captureGeometry(): MapPageGeometry =
-        precomputed ?: MapPageGeometry(dotIndex, centroids, macroLabels, outsideRegionCount).also { precomputed = it }
+        precomputed ?: MapPageGeometry(dotIndex, labelDensity, centroids, macroLabels, outsideRegionCount).also { precomputed = it }
 
     internal fun warmGeometry(reuseFrom: MapPage? = null): MapPage {
         precomputed = reuseFrom?.captureGeometry() ?: captureGeometry()
@@ -198,7 +237,11 @@ data class MapPage(
 }
 
 /** Per-dot facts that change with a lens/selection, but never while the map is panned or zoomed. */
-private class MapDotVisuals(
+internal class MapDotVisuals(
+    val lens: MapLens,
+    val selection: Int,
+    val density: Float,
+    val layers: MapDotLayers,
     val paletteIndices: IntArray,
     val radiiPx: FloatArray,
 ) {
@@ -295,6 +338,9 @@ fun MapTab(
     onRetryIndexing: () -> Unit = {},
     /** The app's notices, which the full-screen Map has to show itself: it is a window above theirs. */
     snackbar: SnackbarHostState? = null,
+    labelMeasurer: TextMeasurer? = null,
+    /** Whether the library is what the screen shows; asked only by the full-screen Map, which closes when it is not. */
+    libraryShown: () -> Boolean = { true },
 ) {
     val page = (state as? MapPageState.Ready)?.page
     if (page == null || page.dots.isEmpty()) {
@@ -333,8 +379,11 @@ fun MapTab(
                     // Seconds, tens of them on a large library, with no fraction to report:
                     // a running bar rather than a spinner says this one takes a while.
                     if (state is MapPageState.Building) {
-                        AfterAMoment {
-                            AppLinearProgress(modifier = Modifier.padding(top = 16.dp).width(MAP_PROGRESS_WIDTH))
+                        AfterAMoment { held ->
+                            AppLinearProgress(
+                                modifier = Modifier.padding(top = 16.dp).width(MAP_PROGRESS_WIDTH),
+                                progress = if (held) { { 0f } } else null,
+                            )
                         }
                     }
                 }
@@ -360,7 +409,7 @@ fun MapTab(
     }
     val selectedRegion = remember(page.dots, page.listening.regions, savedRegion, selectionAnchor, outsideFocus) {
         if (outsideFocus != null) MapDot.NO_REGION
-        else page.dots.firstOrNull { it.trackId.value == selectionAnchor && it.claimed }?.region
+        else selectionAnchor?.let { id -> page.dots.firstOrNull { it.trackId.value == id && it.claimed }?.region }
             ?: savedRegion.takeIf { id -> page.listening.regions.any { it.region == id } }
             ?: largestRegion(page)
     }
@@ -401,11 +450,14 @@ fun MapTab(
     val dotPalette = remember(neutral, accent, coolRamp, warmRamp) {
         listOf(neutral, accent) + coolRamp + warmRamp
     }
-    val measurer = rememberTextMeasurer()
-    // Region names come from the library's own genres and artists: metadata, not UI text.
-    val labelStyle = MaterialTheme.typography.labelLarge.copy(
-        color = MaterialTheme.colorScheme.onSurface,
-    ).metadata()
+    // Reuse paints across frames. A pan can issue thousands of circles, but only the
+    // palette needs paint configuration, even during an animated accent change.
+    val dotPaints = remember { Array(dotPalette.size) { Paint() } }
+    val outsidePaint = remember { Paint().apply { style = PaintingStyle.Stroke } }
+    val measurer = labelMeasurer ?: rememberTextMeasurer()
+    // Theme colours affect drawing only. Keep them out of the text measurement keys.
+    val labelColor = MaterialTheme.colorScheme.onSurface
+    val labelStyle = MaterialTheme.typography.labelLarge.metadata()
     val density = LocalDensity.current
     val labelSurface = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
     val selectedLabelSurface = accent.copy(
@@ -459,7 +511,7 @@ fun MapTab(
             padH = with(density) { 4.dp.toPx() },
         )
     }
-    val labelDensity = remember(page.dotIndex) { MapLabelDensity(page.dots) }
+    val labelDensity = page.labelDensity
     val labelLayout = remember(labelAnchors, focusedDot, labelDensity) {
         MapLabelLayout(labelAnchors, focusedDot?.let { Offset(it.x, it.y) }, labelDensity)
     }
@@ -486,30 +538,9 @@ fun MapTab(
     // and viewport. Pan is a fraction of the plot, so rotation preserves the viewed coordinates.
     val headlines = lenses.associateWith { headline(it, page) }
     val headlineStyle = MaterialTheme.typography.bodyMedium
-        val dotVisuals = remember(page, lens, selectedRegion, density.density) {
-            val paletteIndices = IntArray(page.dots.size)
-            val radiiPx = FloatArray(page.dots.size)
-            // Small libraries get larger marks. The dense overview scale is applied at draw time.
-            val sizeScale = if (page.dots.size < 80) 1.45f else 1f
-            page.dots.forEachIndexed { index, dot ->
-                val ink = MapLenses.ink(
-                    lens = lens,
-                    dot = dot,
-                    selectedRegion = selectedRegion,
-                    maxPlays = page.listening.maxPlays,
-                )
-                paletteIndices[index] = when (ink) {
-                    MapInk.Neutral -> 0
-                    MapInk.Accent -> 1
-                    is MapInk.Ramp -> 2 + ink.step
-                    is MapInk.WarmRamp -> 2 + MapLenses.RAMP_STEPS + ink.step
-                }
-                radiiPx[index] = with(density) {
-                    (MapLenses.radius(lens, dot, selectedRegion) * sizeScale).dp.toPx()
-                }
-            }
-            MapDotVisuals(paletteIndices, radiiPx)
-        }
+    // On the statistical lenses a selection changes labels and the panel only.
+    val dotSelection = if (lens == MapLens.WORLDS) selectedRegion else MapDot.NO_REGION
+    val dotVisuals = page.dotVisuals(lens, dotSelection, density.density)
     val header: @Composable () -> Unit = {
         BoxWithConstraints(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
@@ -658,36 +689,34 @@ fun MapTab(
             val frameZoom = zoom
             val framePanX = panX * size.width
             val framePanY = panY * size.height
+            val width = size.width
+            val height = size.height
             val drawScale = mapOverviewScale(page.dots.size, frameZoom)
             val visible = dotIndex.visibleIndices(
-                size.width, size.height, frameZoom, framePanX, framePanY, dotVisuals.maxRadiusPx * drawScale,
+                width, height, frameZoom, framePanX, framePanY, dotVisuals.maxRadiusPx * drawScale, dotVisuals.layers,
             )
-            val outsideStroke = Stroke(0.9.dp.toPx() * drawScale)
-            // Keep selected dots legible in dense groups. Reuse the same clipped index, no per-frame sorting.
-            for (layer in 0..2) for (index in visible) {
+            val outsideWidth = 0.9.dp.toPx() * drawScale
+            outsidePaint.color = neutral
+            outsidePaint.strokeWidth = outsideWidth
+            for (i in dotPalette.indices) dotPaints[i].color = dotPalette[i]
+            val canvas = drawContext.canvas
+            for (index in visible) {
                 val dot = page.dots[index]
-                if (MapLenses.layer(lens, dot, selectedRegion) != layer) continue
                 val radius = dotVisuals.radiiPx[index] * drawScale
-                val centre = screenPosition(dot, size.width, size.height, frameZoom, framePanX, framePanY)
+                val centre = screenPosition(dot, width, height, frameZoom, framePanX, framePanY)
                 // At 6x zoom most of the map is outside the viewport. Canvas clips those circles
                 // eventually, but issuing thousands of invisible draw calls still costs a frame.
                 if (
-                    centre.x + radius < 0f || centre.x - radius > size.width ||
-                    centre.y + radius < 0f || centre.y - radius > size.height
+                    centre.x + radius < 0f || centre.x - radius > width ||
+                    centre.y + radius < 0f || centre.y - radius > height
                 ) {
                     continue
                 }
-                if (!dot.claimed) {
-                    drawCircle(neutral, radius - outsideStroke.width / 2f, centre, style = outsideStroke)
-                    continue
+                if (dot.claimed) {
+                    canvas.drawCircle(centre, radius, dotPaints[dotVisuals.paletteIndices[index]])
+                } else {
+                    canvas.drawCircle(centre, radius - outsideWidth / 2f, outsidePaint)
                 }
-                drawCircle(
-                    color = dotPalette[dotVisuals.paletteIndices[index]],
-                    // Only the first octave of dense maps changes mark size. Further zoom
-                    // separates points without magnifying them or shrinking their touch targets.
-                    radius = radius,
-                    center = centre,
-                )
             }
             // The spotlighted track wears a ring: a filled dot would just join the crowd.
             focusedDot?.let { dot ->
@@ -741,7 +770,7 @@ fun MapTab(
                 )
                 drawText(
                     textLayoutResult = textLayout,
-                    color = if (selected) accent else labelStyle.color,
+                    color = if (selected) accent else labelColor,
                     topLeft = bounds.topLeft + Offset(5.dp.toPx(), 2.dp.toPx()),
                 )
             }
@@ -986,6 +1015,13 @@ fun MapTab(
     }
     }
     if (fullscreen) {
+        // A playlist shortcut or an opened file comes from outside while the Map fills the screen: the page or the
+        // player it opens lies under this window.
+        val shown by rememberUpdatedState(libraryShown)
+        LaunchedEffect(Unit) {
+            snapshotFlow { shown() }.first { !it }
+            fullscreen = false
+        }
         Dialog(
             onDismissRequest = { fullscreen = false },
             properties = fullscreenDialogProperties(),
@@ -1608,6 +1644,8 @@ internal fun mapLabelPlacements(
 ): List<MapLabelPlacement> {
     val focus = spotlight?.let { screenPoint(it.x, it.y, width, height, zoom, panX, panY) }
     val placements = ArrayList<MapLabelPlacement>(anchors.size)
+    // Inflate each accepted rectangle once. Every later candidate checks the same margin.
+    val occupied = ArrayList<Rect>()
     for (anchor in anchors) {
         if (zoom < anchor.minZoom || zoom >= anchor.maxZoom) continue
         val topLeft = visibleLabelTopLeft(
@@ -1626,9 +1664,10 @@ internal fun mapLabelPlacements(
             }
             bounds = Rect(Offset(topLeft.x, y), Size(anchor.width, anchor.height))
         }
-        if (placements.none { it.bounds.inflate(marginPx).overlaps(bounds) }) {
+        if (occupied.none { it.overlaps(bounds) }) {
             val target = screenPoint(anchor.centre.x, anchor.centre.y, width, height, zoom, panX, panY)
             placements += MapLabelPlacement(anchor.region, bounds, anchor.labelId, target = target)
+            occupied += bounds.inflate(marginPx)
         }
     }
     return placements
@@ -1881,22 +1920,26 @@ private fun MapIndexingStatus(onRetry: () -> Unit) {
             }
             // Usually seconds with no measure to show: a spinner, and only once the wait is
             // long enough to notice, so a quick start does not flash one.
-            MapIndexingHelp.Waiting -> AfterAMoment {
-                AppSpinner(modifier = Modifier.padding(top = 16.dp).size(24.dp), strokeWidth = 2.5.dp)
+            MapIndexingHelp.Waiting -> AfterAMoment { held ->
+                val place = Modifier.padding(top = 16.dp).size(24.dp)
+                if (held) Box(place) else AppSpinner(modifier = place, strokeWidth = 2.5.dp)
             }
         }
     }
 }
 
-/** Shows [content] only once it has been wanted for [SHOW_PROGRESS_AFTER_MS]. */
+/**
+ * Shows [content] only once it has been wanted for [SHOW_PROGRESS_AFTER_MS]. Told that it is held, it keeps its place
+ * without moving: the page outlives a swipe to another tab, and a spinner there would ask for frames nobody sees.
+ */
 @Composable
-private fun AfterAMoment(content: @Composable () -> Unit) {
+private fun AfterAMoment(content: @Composable (held: Boolean) -> Unit) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(SHOW_PROGRESS_AFTER_MS)
         shown = true
     }
-    if (shown) content()
+    if (shown) content(LocalEndlessMotionHeld.current.value)
 }
 
 /** Below about a second a progress indicator only flickers; past it, it says work is going on. */

@@ -44,11 +44,13 @@ internal object LatentPalette {
     suspend fun refresh(engine: SimilarityEngine, ids: List<TrackId>, indexed: Int) = lock.withLock {
         if (indexed < LatentColorAxes.MIN_TRACKS || ids.isEmpty()) return@withLock
         if (mutableAxes.value != null && indexed < fittedAt * REFIT_GROWTH) return@withLock
-        // A fixed, spread-out sample: the same library always fits the same axes.
-        val sample = if (ids.size <= SAMPLE_SIZE) ids else ids.sortedBy { mix(it.value.hashCode()) }.take(SAMPLE_SIZE)
+        // Sampling sorts the library. Keep that and all the vector reads on the worker:
+        // otherwise each embedding call dispatches back to Main before asking for the next one.
         val fitted = try {
-            val rows = sample.mapNotNull { engine.embedding(it) }
-            withContext(Dispatchers.Default) { LatentColorAxes.fit(rows) }
+            withContext(Dispatchers.Default) {
+                val sample = if (ids.size <= SAMPLE_SIZE) ids else ids.sortedBy { mix(it.value.hashCode()) }.take(SAMPLE_SIZE)
+                LatentColorAxes.fit(sample.mapNotNull { engine.embedding(it) })
+            }
         } catch (exhausted: Error) {
             // The colours are decoration: a heap with no room for the sample now keeps the ones there are, and the
             // next change of the index tries again. Any other Error is a bug and goes on.

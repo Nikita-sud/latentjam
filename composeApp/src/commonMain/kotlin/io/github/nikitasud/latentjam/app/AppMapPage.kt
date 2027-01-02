@@ -83,12 +83,13 @@ internal fun rememberMapPageModel(
             mapPage.mapState = MapPageState.MemoryLimited
             return@LaunchedEffect
         }
-        val loadedIds = loaded.idList()
         val layoutStore = AppGraph.layoutStore
 
-        // Coverage is a cached fingerprint/population lookup, not the fused vector matrix.
-        val coverage = withContext(Dispatchers.Default) {
-            engine.libraryMixCoverage(loadedIds)
+        // Even a warm return needs a library-sized ID list. Build it next to the coverage
+        // lookup so neither the first swipe nor a playback-history refresh blocks the UI.
+        val (loadedIds, coverage) = withContext(Dispatchers.Default) {
+            val ids = loaded.idList()
+            engine.libraryMixCoverage(ids)?.let { ids to it }
         } ?: return@LaunchedEffect
 
         // Finding (a) of the final review: Tsne/Pca are O(n^2) per array with nothing capping n
@@ -115,11 +116,14 @@ internal fun rememberMapPageModel(
         // Worlds are a snapshot with their own library key. A non-empty result for yesterday's
         // library is no safer than an empty one: it can name deleted tracks and route region
         // actions into a stale queue. Wait until discovery reports on this exact population.
-        val currentWorlds = libraryWorlds.worlds.takeIf { libraryWorlds.worldLibraryIds == loadedIds }.orEmpty()
-        val regions = if (mapFallbackShouldApply(currentWorlds, libraryWorlds.worldLibraryIds, loadedIds)) {
-            mapFallbackRegions(loaded, coverage.trackIds)
-        } else {
-            currentWorlds
+        val worlds = libraryWorlds.worlds
+        val worldIds = libraryWorlds.worldLibraryIds
+        val regions = withContext(Dispatchers.Default) {
+            when {
+                mapFallbackShouldApply(worlds, worldIds, loadedIds) -> mapFallbackRegions(loaded, coverage.trackIds)
+                worlds.isNotEmpty() && worldIds == loadedIds -> worlds
+                else -> emptyList()
+            }
         }
         if (regions.isEmpty()) {
             mapPage.mapRegions = emptyList()
@@ -127,14 +131,6 @@ internal fun rememberMapPageModel(
             // left the Map saying "still reading" for good (issue: endless Map indexing).
             mapPage.mapState = if (libraryWorlds.discoveryFailed) MapPageState.Unavailable else MapPageState.Indexing
             return@LaunchedEffect
-        }
-
-        // Region ids are indices into `regions`: every listening/headline lookup below keys off
-        // this same index, so it must stay the one place a track's region id is assigned.
-        val regionOf = buildMap {
-            regions.forEachIndexed { index, world ->
-                for (track in world.tracks) put(track.id, index)
-            }
         }
 
         val stableStateBeforeBuild = mapPage.mapState
@@ -232,6 +228,13 @@ internal fun rememberMapPageModel(
                     source = coverage.source,
                     revision = rebuildRevision,
                 ) ?: return@withLock null
+                // Build the track-to-region table on the same worker as the page. The indices
+                // must match the regions used by the listening summaries and the region panel.
+                val regionOf = buildMap {
+                    regions.forEachIndexed { index, world ->
+                        for (track in world.tracks) put(track.id, index)
+                    }
+                }
                 mapPageCache.page(
                     layout = layout,
                     regionOf = regionOf,

@@ -227,6 +227,7 @@
     <string name="search_sound_placeholder">Describe a sound or mood</string>
     <string name="search_sound_hint">Try “gentle piano” or “epic orchestra”</string>
     <string name="search_sound_unavailable">Sound search needs tracks analysed by SMART.</string>
+    <string name="search_sound_failed">Sound search did not work this time.</string>
     <string name="search_placeholder">Track, artist or lyrics</string>
     <string name="cd_close_search">Close search</string>
     <string name="cd_clear_query">Clear query</string>
@@ -659,11 +660,11 @@
     <string name="settings_licenses">Open-source licenses</string>
     <string name="settings_licenses_body">Notices for LatentJam, bundled models and third-party software</string>
     <string name="settings_license_models">Audio and SMART models</string>
-    <string name="settings_license_models_body">LatentJam-produced MobileNetV4 audio weights are Apache-2.0. The student uses timm (Apache-2.0) and was distilled from EfficientAT (MIT, copyright © 2022 Florian Schmid).</string>
+    <string name="settings_license_models_body">LatentJam-produced MobileNetV4 audio weights are Apache-2.0. Training used timm (Apache-2.0) and outputs from EfficientAT MN10 (MIT-licensed code, © 2022 Florian Schmid), Meta PE-AV Large and LAION CLAP2-L (both Apache-2.0).</string>
     <string name="settings_license_text_model">Text model</string>
     <string name="settings_license_text_model_body">The bundled text encoder and its vocabulary were trained by LatentJam to reproduce sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0) and are Apache-2.0.</string>
-    <string name="settings_license_runtime">ONNX Runtime</string>
-    <string name="settings_license_runtime_body">On-device model inference uses Microsoft ONNX Runtime under the MIT License. Copyright © Microsoft Corporation.</string>
+    <string name="settings_license_runtime">lj-infer</string>
+    <string name="settings_license_runtime_body">This app runs models locally with lj-infer, licensed under Apache 2.0. ONNX Runtime MLAS: MIT, © Microsoft Corporation. sse_mathfun: zlib, © 2007 Julien Pommier.</string>
     <string name="settings_license_aliases">MusicBrainz and Wikidata</string>
     <string name="settings_license_aliases_body">The bundled artist-alias search data is derived from MusicBrainz and Wikidata and provided under CC0.</string>
     <string name="settings_license_libraries">Third-party libraries</string>

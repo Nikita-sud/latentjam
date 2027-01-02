@@ -1,9 +1,0 @@
-<resources>
-    <string name="reinstall_title">בקרוב יהיה צורך להתקין מחדש את LatentJam</string>
-    <string name="reinstall_why">הגרסה LatentJam 1.0.0 ב־GitHub תיחתם במפתח חדש, ו־Android לא יוכל להתקין אותה מעל הגרסה הזו.</string>
-    <string name="reinstall_stores">הכי פשוט לעבור ל־Google Play או ל־F-Droid: מתקינים מחדש פעם אחת, ולאחר מכן העדכונים מגיעים משם.</string>
-    <string name="reinstall_steps">1. שמרו גיבוי.\n2. הסירו את LatentJam.\n3. התקינו מ־Google Play, מ־F-Droid או שוב מ־GitHub.\n4. ייבאו את הגיבוי בהגדרות.</string>
-    <string name="reinstall_after">המוזיקה נשארת בטלפון. השירים ינותחו מחדש.</string>
-    <string name="reinstall_backup">שמירת גיבוי</string>
-    <string name="reinstall_ok">הבנתי</string>
-</resources>

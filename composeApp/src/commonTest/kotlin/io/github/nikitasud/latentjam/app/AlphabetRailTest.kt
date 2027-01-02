@@ -19,6 +19,18 @@ import kotlin.test.assertTrue
 internal class AlphabetRailTest {
 
     @Test
+    fun rememberingTheArtworkSourceDoesNotComputeAnyCovers() {
+        // A refresh can retain all the same labels and replace just one song's cover.
+        fun catalog(): List<ArtworkLoadKey?> = RailArtworkKeys(10_000) { error("Read cover $it before a scrub") }
+        val first = catalog()
+        val refreshed = catalog()
+        val key = first.railArtworkSourceKey()
+        assertTrue(key === first.railArtworkSourceKey())
+        assertFalse(key == refreshed.railArtworkSourceKey())
+        assertEquals(key.hashCode(), first.railArtworkSourceKey().hashCode())
+    }
+
+    @Test
     fun bucketsFollowTheListWithFirstRowPerBucket() {
         val rail = railIndexOf(listOf("Abba", "Alla", "Beta", "Царь"))
         assertEquals(listOf("A", "B", "Ц"), rail.buckets)
