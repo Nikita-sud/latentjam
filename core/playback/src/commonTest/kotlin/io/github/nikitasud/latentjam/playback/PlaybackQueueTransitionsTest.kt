@@ -18,6 +18,18 @@ import kotlin.test.assertTrue
 internal class PlaybackQueueTransitionsTest {
 
     @Test
+    fun aPickedRowIsFoundAgainAfterTheQueueChanged() {
+        fun row(rows: String, index: Int, track: Char) = nearestRow(rows.length, index) { rows[it] == track }
+        assertEquals(2, row("abcd", 2, 'c'))
+        assertEquals(1, row("acd", 2, 'c')) // a row above it was removed
+        assertEquals(3, row("xabc", 2, 'c')) // a row was put above it
+        assertEquals(0, row("cb", 5, 'c')) // the queue became shorter than the old number
+        assertEquals(1, row("acbca", 2, 'c')) // two copies as near: the earlier one
+        assertEquals(null, row("abd", 2, 'c'))
+        assertEquals(null, row("", 0, 'c'))
+    }
+
+    @Test
     fun provisionalSessionMetadataMakesAnExternalCurrentTrackVisible() {
         val track = provisionalTrackDescriptor(
             mediaId = "external-42",
@@ -850,5 +862,22 @@ internal class PlaybackQueueTransitionsTest {
         assertEquals(true, RowLoad.UNSUPPORTED.nextRowStarts(startWanted = true))
         assertEquals(false, RowLoad.NO_OUTPUT.nextRowStarts(startWanted = true))
         for (load in RowLoad.entries) assertEquals(false, load.nextRowStarts(startWanted = false))
+    }
+
+    @Test
+    fun aFailingOutputIsTriedAgainThenOneRowIsSkippedThenPlaybackStops() {
+        val first = outputFailureStep(null, "a", 1_000, mayBeFormat = true)
+        assertEquals(OutputFailureStep.RETRY, first)
+        // Only this track may be what the output does not take.
+        assertEquals(OutputFailureStep.SKIP, outputFailureStep(OutputFailure("a", 1_000), "a", 1_200, mayBeFormat = true))
+        // The next one meets the same: it is the output.
+        assertEquals(OutputFailureStep.STOP, outputFailureStep(OutputFailure("a", 1_200), "b", 1_400, mayBeFormat = true))
+    }
+
+    @Test
+    fun anOutputThatTookSoundAndFailsTwiceStopsPlayback() {
+        assertEquals(OutputFailureStep.RETRY, outputFailureStep(null, "a", 1_000, mayBeFormat = false))
+        assertEquals(OutputFailureStep.STOP, outputFailureStep(OutputFailure("a", 1_000), "a", 3_000, mayBeFormat = false))
+        assertEquals(OutputFailureStep.RETRY, outputFailureStep(OutputFailure("a", 1_000), "a", 31_000, mayBeFormat = false))
     }
 }

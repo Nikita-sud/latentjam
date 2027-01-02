@@ -1243,7 +1243,12 @@ internal class IosPlaybackController(
     override suspend fun playAt(queueIndex: Int): Unit = withContext(Dispatchers.Main) {
         if (queueIndex !in queue.indices) return@withContext
         // A picked row names its row: it still means that row after playback moved on by itself.
-        runChange(ManualChange.TRACK, survivesAutoAdvance = true) { pickRow(queueIndex) }
+        // The queue may change while the outgoing song fades (a removal, a scan, a shuffle press), so the
+        // row is found again by its track, as Android's session does.
+        val picked = queue[queueIndex].id
+        runChange(ManualChange.TRACK, survivesAutoAdvance = true) {
+            nearestRow(queue.size, queueIndex) { queue[it].id == picked }?.let { pickRow(it) }
+        }
     }
 
     /**
@@ -1621,7 +1626,10 @@ internal class IosPlaybackController(
             smartFutureInvalidationPending = false
             // Rebuild before opening audio so an unreadable saved current row may recover into the
             // newly planned tail just like an ordinary resume recovers into its saved future.
+            val itemGeneration = playbackItemGeneration
             appendSmartNextIfNeeded()
+            // Planning suspends; a track the listener started meanwhile is theirs to keep.
+            if (playbackItemGeneration != itemGeneration) return@withContext
         }
         // Paused is the whole point: the session reappears, nothing sounds until asked.
         val requestedIndex = queueIndex
@@ -1731,7 +1739,7 @@ internal class IosPlaybackController(
             // would show two rows claiming the same identity. So is every track the
             // listener removed from this queue.
             val queued = queue.mapTo(HashSet()) { it.id }
-            val candidates = smartTopUpCandidates(
+            val candidates = smartTopUpCandidatesOffMain(
                 universe = smartCandidatePool(
                     eligibleLibrary = smartLibrary,
                     fallbackPool = pool,

@@ -6,6 +6,8 @@ package io.github.nikitasud.latentjam.playback
 
 import io.github.nikitasud.latentjam.smart.TrackDescriptor
 import io.github.nikitasud.latentjam.smart.TrackId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Chooses the candidate universe without confusing an explicitly empty eligible library with an
@@ -29,6 +31,23 @@ internal fun smartTopUpCandidates(
     queuedIds: Set<TrackId>,
     removedIds: Set<TrackId>,
 ): List<TrackDescriptor> = universe.filter { it.id !in queuedIds && it.id !in removedIds && !it.id.isTemporary }
+
+/**
+ * [smartTopUpCandidates] for a controller, which asks on the main thread and once for every row it appends: in a
+ * library of thousands the filter runs elsewhere. The caller checks afterwards that its queue is still the same, as it
+ * does after the chooser. [removedIds] is the controller's own set and is copied.
+ */
+internal suspend fun smartTopUpCandidatesOffMain(
+    universe: List<TrackDescriptor>,
+    queuedIds: Set<TrackId>,
+    removedIds: Set<TrackId>,
+): List<TrackDescriptor> {
+    if (universe.size < LARGE_UNIVERSE) return smartTopUpCandidates(universe, queuedIds, removedIds)
+    val removed = removedIds.toSet()
+    return withContext(Dispatchers.Default) { smartTopUpCandidates(universe, queuedIds, removed) }
+}
+
+private const val LARGE_UNIVERSE = 2_000
 
 /**
  * Whether SMART may plan onward from the queue's last row [tailId]. Not from a temporary track: a file opened from

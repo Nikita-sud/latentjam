@@ -619,6 +619,17 @@ internal fun loadFirstPlayableRow(
 internal fun isCurrentPlaybackItemGeneration(expected: Long, current: Long): Boolean =
     expected == current
 
+/** The row nearest to [index] among [size] rows that [matches], the earlier one of two as near; null when none does. */
+internal inline fun nearestRow(size: Int, index: Int, matches: (Int) -> Boolean): Int? {
+    for (distance in 0..maxOf(index, size - 1 - index)) {
+        val before = index - distance
+        if (before in 0 until size && matches(before)) return before
+        val after = index + distance
+        if (after in 0 until size && matches(after)) return after
+    }
+    return null
+}
+
 /** Manual Previous follows queue order (including repeat-all), or restarts the current row. */
 internal fun previousPlaybackQueueIndex(
     queueSize: Int,
@@ -631,3 +642,32 @@ internal fun previousPlaybackQueueIndex(
     if (currentIndex > 0) return currentIndex - 1
     return if (repeatMode == RepeatMode.ALL) queueSize - 1 else currentIndex
 }
+
+/** A failure of the audio output while the track [id] played, [atMs] on a clock that only runs forward. */
+internal data class OutputFailure(val id: String, val atMs: Long)
+
+internal enum class OutputFailureStep {
+    /** The same track again, from the same place. */
+    RETRY,
+
+    /** The next row: this one may be in a format the output does not take. */
+    SKIP,
+
+    /** Playback pauses: every later row would meet the same. */
+    STOP,
+}
+
+/**
+ * What to do when the audio output fails while the track [id] plays, [last] being its failure before this one. An
+ * output that stays broken must not run the player through the whole queue, nor SMART through the library.
+ * [mayBeFormat]: the output could not be opened, which may be this track's doing; one that took sound and then failed
+ * is not.
+ */
+internal fun outputFailureStep(last: OutputFailure?, id: String, nowMs: Long, mayBeFormat: Boolean): OutputFailureStep = when {
+    last == null || nowMs - last.atMs >= OUTPUT_FAILURES_APART_MS -> OutputFailureStep.RETRY
+    last.id == id && mayBeFormat -> OutputFailureStep.SKIP
+    else -> OutputFailureStep.STOP
+}
+
+/** Failures this far apart are two, not one that lasts. */
+private const val OUTPUT_FAILURES_APART_MS = 30_000L

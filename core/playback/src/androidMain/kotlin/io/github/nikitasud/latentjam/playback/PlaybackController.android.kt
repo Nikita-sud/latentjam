@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaLibraryInfo
@@ -195,6 +196,9 @@ internal class AndroidPlaybackController(
      */
     private val failedRecoveryIds = mutableSetOf<String>()
 
+    /** The audio output's last failure; see [outputFailureStep]. */
+    private var lastOutputFailure: OutputFailure? = null
+
     /** Where the current recovery chain began; forgotten with [failedRecoveryIds]. */
     private var recoveryOrigin: RecoveryOrigin? = null
     private val mutablePlaybackFailures =
@@ -333,6 +337,25 @@ internal class AndroidPlaybackController(
                 pushState()
                 return
             }
+            // The output failed elsewhere in a track (its device went away): the file is sound, so the track goes on once
+            // from where it was.
+            val outputStep = if (outputFailed) {
+                // A clock that runs on while the phone sleeps.
+                val now = SystemClock.elapsedRealtime()
+                outputFailureStep(
+                    lastOutputFailure, failedId, now,
+                    mayBeFormat = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                ).also { lastOutputFailure = OutputFailure(failedId, now) }
+            } else {
+                null
+            }
+            if (outputStep == OutputFailureStep.RETRY) {
+                player.seekTo(failedIndex, player.currentPosition.coerceAtLeast(0L))
+                player.prepare()
+                if (intendedToPlay) player.play()
+                pushState()
+                return
+            }
             if (failedRecoveryIds.isEmpty()) {
                 recoveryOrigin = RecoveryOrigin(
                     mediaId = failedId,
@@ -365,17 +388,21 @@ internal class AndroidPlaybackController(
             } else {
                 emptySet()
             }
-            val replacement = nextPlaybackErrorRecoveryIndex(
-                mediaIds = mediaIds,
-                failedIndex = failedIndex,
-                repeatAll = player.repeatMode == Player.REPEAT_MODE_ALL,
-                traversalOrder = traversalOrder,
-                failedIds = if (missing.isEmpty()) failedRecoveryIds else failedRecoveryIds + missing,
-            )
+            val replacement = if (outputStep == OutputFailureStep.STOP) {
+                null
+            } else {
+                nextPlaybackErrorRecoveryIndex(
+                    mediaIds = mediaIds,
+                    failedIndex = failedIndex,
+                    repeatAll = player.repeatMode == Player.REPEAT_MODE_ALL,
+                    traversalOrder = traversalOrder,
+                    failedIds = if (missing.isEmpty()) failedRecoveryIds else failedRecoveryIds + missing,
+                )
+            }
 
             if (replacement == null) {
                 AndroidCrossfade.settings.interruptedMix = null
-                // Every reachable row failed exactly once, or cannot be read at all. Stop with honest paused
+                // Every reachable row failed exactly once, or cannot be read at all, or there is no output. Stop with honest paused
                 // state where the chain began, at the point the listener had reached: parked on the last row
                 // tried, the queue and the saved session would have lost their place. A later explicit
                 // Play/Next clears the attempt set and may retry after transient storage access returns.
@@ -834,7 +861,7 @@ internal class AndroidPlaybackController(
         userInteractionRevision.incrementAndGet()
         pendingAdvance.invalidate()
         val player = controller ?: return@withContext
-        if (sounding(player)) {
+        if (sounding(player) || droppedWhileLoading(player)) {
             player.enqueueQueueEdit(
                 AndroidQueueCommand.T_SEEK,
                 Bundle().apply { putLong(AndroidQueueCommand.POSITION, positionMs) },
@@ -1602,7 +1629,7 @@ internal class AndroidPlaybackController(
             // claiming the same identity. So is every track the listener removed from this queue.
             val queued = (0 until player.mediaItemCount)
                 .mapTo(HashSet()) { index -> TrackId(player.getMediaItemAt(index).mediaId) }
-            val candidates = smartTopUpCandidates(
+            val candidates = smartTopUpCandidatesOffMain(
                 universe = smartCandidatePool(
                     eligibleLibrary = smartLibrary,
                     fallbackPool = pool,
@@ -1732,6 +1759,7 @@ internal class AndroidPlaybackController(
     }
 
     private fun beginFreshRecoveryAttempt() {
+        lastOutputFailure = null
         failedRecoveryIds.clear()
         recoveryOrigin = null
     }

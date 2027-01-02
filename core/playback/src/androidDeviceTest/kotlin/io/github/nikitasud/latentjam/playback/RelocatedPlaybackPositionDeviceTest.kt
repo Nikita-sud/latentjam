@@ -126,17 +126,25 @@ class RelocatedPlaybackPositionDeviceTest {
 
         /** The file under the same address becomes another, longer one: only a player that reads it again learns its new length. */
         fun rewrite() {
+            // Prepare the new file off the main thread. In repeat-one mode Media3 can
+            // open this same path again to preload another occurrence while tags propagate.
+            val staged = File(directory, "longer.wav").apply { writeSilence(this, seconds = 30) }
             var before = 0L
             var oldDuration = 0L
+            lateinit var oldPeriod: Any
             instrumentation.runOnMainSync {
                 oldDuration = player!!.duration
-                // A tag-only refresh keeps the open source: the control that the length is not re-read by itself.
+                oldPeriod = player!!.currentTimeline.getUidOfPeriod(player!!.currentPeriodIndex)
+                // A tag-only refresh must keep the playing period and current position.
                 controller!!.refreshTrackAt(1,
                     TrackDescriptor(TrackId("current"), title = "Retagged", audioUri = originalUri),
                     coverChanged = false, previousAudioUri = originalUri)
             }
-            writeSilence(original, seconds = 30)
-            await("updated tags") { player!!.currentMediaItem?.mediaMetadata?.title == "Retagged" }
+            await("updated tags") {
+                player!!.currentMediaItem?.mediaMetadata?.title == "Retagged" &&
+                    controller!!.currentMediaItem?.mediaMetadata?.title == "Retagged" &&
+                    player!!.playbackState == Player.STATE_READY && controller!!.playbackState == Player.STATE_READY
+            }
             var order = emptyList<Int>()
             var previousSeeks = 0
             var lowest = Long.MAX_VALUE
@@ -144,11 +152,18 @@ class RelocatedPlaybackPositionDeviceTest {
                 override fun onEvents(player: Player, events: Player.Events) { lowest = minOf(lowest, player.currentPosition) }
             }
             instrumentation.runOnMainSync {
-                assertEquals("The open source must not change by itself", oldDuration, player!!.duration)
+                assertEquals("Tag-only refresh changed the source", oldPeriod,
+                    player!!.currentTimeline.getUidOfPeriod(player!!.currentPeriodIndex))
+                assertEquals(12_000L, oldDuration)
+                assertEquals("Tag-only refresh changed the duration", oldDuration, player!!.duration)
                 before = controller!!.currentPosition
                 order = shuffleOrder()
                 previousSeeks = seeks
                 controller!!.addListener(watch)
+                // Swap in one filesystem operation, with the same URI. An already open
+                // reader keeps its original descriptor and never sees a truncated WAV.
+                assertTrue("Could not replace the test file", staged.renameTo(original))
+                assertEquals("Duration before explicit reload", oldDuration, player!!.duration)
                 assertTrue(controller!!.readLoadedFilesAgain())
             }
             await("file read again") {

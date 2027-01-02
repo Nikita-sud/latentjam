@@ -88,3 +88,10 @@ internal fun MediaController.enqueueQueueEdit(operation: String, args: Bundle = 
     }
     playlistMetadata = playlistMetadata.buildUpon().setExtras(extras).build()
 }
+
+/**
+ * Whether the controller would drop a plain seek without a word: a track still loading is not known to be seekable.
+ * "Resume" in For You started long recordings at 0:00 that way. The service's own player takes the seek at any time.
+ */
+internal fun droppedWhileLoading(player: Player): Boolean = player.playbackState == Player.STATE_BUFFERING &&
+    !player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
